@@ -41,6 +41,25 @@ struct EditorView: View {
     /// The per-property onChange handlers skip their annotation shifts during
     /// the batch — applyEditorTemplate defers one authoritative shift instead.
     @State private var isApplyingTemplatePreset: Bool = false
+    /// Bumped by THIS window's template picker, once per pick — including a
+    /// re-pick of the template that is already selected (the way back from
+    /// "Name *" to the saved look). Applying is driven by this counter, NOT by
+    /// `onChange(of: appSettings.selectedEditorTemplateID)`: that id is shared
+    /// by every editor window, so observing it made a pick in one window
+    /// re-style (and synchronously re-render) every image in every other open
+    /// editor, and a re-pick of the same id changed nothing so never applied.
+    @State private var templatePickSerial: Int = 0
+    /// The template THIS window has selected. `appSettings.selectedEditorTemplateID`
+    /// is shared by every editor window and persisted, so it is only the "last
+    /// template picked anywhere" that a newly opened image starts from — it is
+    /// never cleared. "None" (and clearing the background) deselects here only:
+    /// writing nil to the shared id made every other window's picker read
+    /// "None" with Save disabled, and left the next image opened with nothing
+    /// to apply until the app was relaunched.
+    @State private var windowTemplateID: UUID?
+    /// The missing wallpaper file this window has already told the user about,
+    /// so a slider drag re-rendering over it doesn't raise the sheet per frame.
+    @State private var reportedMissingWallpaper: String?
     /// Set while a coalesced display re-render is already queued, so the many
     /// template-property onChange handlers that fire together (e.g. applying a
     /// template changes ~7 settings at once) trigger only one render.
@@ -257,6 +276,7 @@ struct EditorView: View {
         let newSessions = imageURLs.map { ImageSession(imageURL: $0) }
         _sessions = State(initialValue: newSessions)
         _activeSessionID = State(initialValue: newSessions.first?.id)
+        _windowTemplateID = State(initialValue: appSettings?.selectedEditorTemplateID)
 
         // Resolve the starting editor mode: explicit caller override > Annotate default.
         // Callers that go through the user's preference (e.g. AppDelegate when opening
@@ -298,6 +318,7 @@ struct EditorView: View {
 
         _sessions = State(initialValue: sessions)
         _activeSessionID = State(initialValue: sessions.first?.id)
+        _windowTemplateID = State(initialValue: appSettings?.selectedEditorTemplateID)
         // PDFs open in View mode (reading-first); raster sessions in Annotate.
         let isPDF = sessions.first?.pdfPageSource != nil
         _editorMode = State(initialValue: isPDF ? .view : .annotate)
@@ -456,8 +477,13 @@ struct EditorView: View {
         guard let id = editorAspectRatioID else { return nil }
         return editorAspectRatios.first(where: { $0.id == id })
     }
+    /// The template this window has selected (see `windowTemplateID`).
+    private var windowTemplate: EditorTemplatePreset? {
+        guard let id = windowTemplateID else { return nil }
+        return appSettings?.editorTemplates.first { $0.id == id }
+    }
     private var hasUnsavedTemplateChanges: Bool {
-        guard let template = appSettings?.selectedEditorTemplate else { return false }
+        guard let template = windowTemplate else { return false }
         return template.wallpaperSource != selectedWallpaper
             || template.padding != editorPadding
             || template.cornerRadius != editorCornerRadius
@@ -527,7 +553,7 @@ struct EditorView: View {
                 // screenshot got a background regardless of the setting.
                 if !isPDFSession,
                    appSettings.screenshotTemplate.isEnabled,
-                   let savedTemplate = appSettings.selectedEditorTemplate {
+                   let savedTemplate = windowTemplate {
                     applyEditorTemplate(savedTemplate)
                 }
             }
@@ -689,11 +715,13 @@ struct EditorView: View {
             guard !isRestoringSession else { return }
             handleToolChange(newTool)
         }
-        .onChange(of: appSettings?.selectedEditorTemplateID) { _, newValue in
-            guard let appSettings,
-                  let id = newValue,
-                  let template = appSettings.editorTemplates.first(where: { $0.id == id })
-            else { return }
+        // Runs inside an onChange (as the old id observer did) rather than
+        // straight from the picker's AppKit action, so applyEditorTemplate's
+        // writes land during a SwiftUI update and their own onChange handlers
+        // fire while isApplyingTemplatePreset is still set — from an AppKit
+        // action the async reset could win that race and double-shift.
+        .onChange(of: templatePickSerial) { _, _ in
+            guard let template = windowTemplate else { return }
             applyTemplateToAllSessions(template)
         }
         .onReceive(NotificationCenter.default.publisher(
@@ -817,8 +845,17 @@ struct EditorView: View {
             selectedAspectRatioID: $editorAspectRatioID,
             editorTemplates: appSettings?.editorTemplates ?? [],
             selectedEditorTemplateID: Binding(
-                get: { appSettings?.selectedEditorTemplateID },
-                set: { appSettings?.selectedEditorTemplateID = $0 }
+                get: { windowTemplateID },
+                set: { id in
+                    windowTemplateID = id
+                    // nil is "None" / background cleared — a deselect for THIS
+                    // window only (the sidebar clears the look itself). A pick
+                    // also becomes the shared "last used" template.
+                    if let id {
+                        appSettings?.selectedEditorTemplateID = id
+                        templatePickSerial &+= 1
+                    }
+                }
             ),
             hasUnsavedTemplateChanges: hasUnsavedTemplateChanges,
             hasTemplate: !isPDFSession,
@@ -1363,16 +1400,13 @@ struct EditorView: View {
     /// existing onChange machinery (appSettings persistence, annotation shift)
     /// fires normally; the rest are updated in place and re-rendered.
     private func applyTemplateToAllSessions(_ template: EditorTemplatePreset) {
+        // The active image re-renders through the ordinary async pipeline (its
+        // onChange handlers schedule it; commitDisplayImage refreshes its
+        // thumbnail). There used to be a `main.async { flushPendingDisplayRender() }`
+        // here — a full SYNCHRONOUS render on the main thread that the queued
+        // async render then repeated. Nothing needs it: every reader of session
+        // state (switch, save, export, close, drag) flushes first.
         applyEditorTemplate(template)
-
-        // After the synchronous @State writes above, SwiftUI schedules onChange
-        // handlers which queue a canvas re-render. Flush it so the session
-        // stores the freshly-rendered image (and its thumbnail refreshes),
-        // not a stale frame from before the template was applied.
-        DispatchQueue.main.async {
-            flushPendingDisplayRender()
-            saveActiveSessionState()
-        }
 
         for session in sessions where session.id != activeSessionID {
             applyTemplate(template, toSession: session)
@@ -1399,7 +1433,11 @@ struct EditorView: View {
                 aspectRatio: oldRatio,
                 alignment: session.screenshotAlignment)
             : .zero
-        let newOrigin: CGPoint = (template.wallpaperSource != nil)
+        // A PDF page never takes the background (it is forced to nil below), so
+        // its canvas does not move. Testing only `template.wallpaperSource` here
+        // shifted a PDF page's annotations by the template padding on every
+        // apply, over a page that rendered exactly as before.
+        let newOrigin: CGPoint = (template.wallpaperSource != nil && !session.isPDF)
             ? screenshotOriginInTemplatedCanvas(
                 screenshotPixelSize: cropSize,
                 padding: template.padding,
@@ -1407,6 +1445,17 @@ struct EditorView: View {
                 alignment: template.alignment)
             : .zero
         let delta = CGPoint(x: newOrigin.x - oldOrigin.x, y: newOrigin.y - oldOrigin.y)
+
+        // Only what changes the display bitmap needs a re-render. The watermark
+        // is drawn as an overlay, and a PDF page ignores the template entirely.
+        let newWallpaper = session.isPDF ? nil : template.wallpaperSource
+        let bitmapChanges = !session.isPDF && (
+            session.selectedWallpaper != newWallpaper
+            || session.editorPadding != template.padding
+            || session.editorCornerRadius != template.cornerRadius
+            || session.shadowIntensity != template.shadowIntensity
+            || session.screenshotAlignment != template.alignment
+            || session.editorAspectRatioID != newAspectRatioID)
 
         if (delta.x != 0 || delta.y != 0), !session.annotations.isEmpty {
             session.annotations = session.annotations.map { ann in
@@ -1421,7 +1470,7 @@ struct EditorView: View {
         }
 
         // Never apply a template background to a PDF page.
-        session.selectedWallpaper = session.isPDF ? nil : template.wallpaperSource
+        session.selectedWallpaper = newWallpaper
         session.editorPadding = template.padding
         session.editorCornerRadius = template.cornerRadius
         session.shadowIntensity = template.shadowIntensity
@@ -1431,8 +1480,10 @@ struct EditorView: View {
 
         // Sessions that have never been activated have no rawImage; their new
         // template settings will be picked up on first activation by loadImage.
-        if session.rawImage != nil {
-            renderSessionDisplay(session)
+        // Off the main thread: N open images used to mean N full template
+        // renders blocking the UI before the pick even showed.
+        if bitmapChanges, session.rawImage != nil {
+            renderSessionDisplayInBackground(session)
         }
     }
 
@@ -1523,6 +1574,9 @@ struct EditorView: View {
         guard applyTemplateToAllImages else { return }
         siblingSyncToken &+= 1   // cancel any pending debounce
         applyCurrentTemplateToOtherImages()
+        // Callers (session switch) run this AFTER flushPendingDisplayRender, so
+        // the renders it just queued must land here, before they read sessions.
+        flushPendingSiblingRenders()
     }
 
     /// Copies the active image's background + effects (wallpaper, padding,
@@ -1536,6 +1590,18 @@ struct EditorView: View {
         let activeRatio = selectedEditorAspectRatio?.ratio
         for session in sessions
         where session.id != activeSessionID && !session.isPDF {
+            // Already in step — nothing to shift or render. This is the common
+            // case right after a template pick with "apply to all" on: the pick
+            // has just set every sibling, and the templateSignature sync that
+            // follows 150ms later used to re-render all of them a second time.
+            if session.selectedWallpaper == selectedWallpaper
+                && session.editorPadding == editorPadding
+                && session.editorCornerRadius == editorCornerRadius
+                && session.shadowIntensity == shadowIntensity
+                && session.screenshotAlignment == screenshotAlignment
+                && session.editorAspectRatioID == editorAspectRatioID {
+                continue
+            }
             let cropSize = session.screenshotCropRect.isEmpty
                 ? (session.rawImage?.size ?? session.imagePixelSize)
                 : session.screenshotCropRect.size
@@ -1569,75 +1635,36 @@ struct EditorView: View {
             session.screenshotAlignment = screenshotAlignment
             session.editorAspectRatioID = editorAspectRatioID
             if session.rawImage != nil {
-                renderSessionDisplay(session)
+                renderSessionDisplayInBackground(session)
             }
         }
     }
 
-    /// Mirror of `applyDisplayImage` that operates on a session instead of @State.
-    /// Updates the session's display image, derived metadata, and thumbnail.
-    private func renderSessionDisplay(_ session: ImageSession) {
-        guard let rawImg = session.rawImage,
-              let cgSourceOriginal = rawImg.cgImage(forProposedRect: nil, context: nil, hints: nil)
-        else { return }
+    /// The display-pipeline inputs for a NON-active session — the session-side
+    /// twin of `displayRenderSpec()`, so both go through the one
+    /// `composeDisplayImage` instead of a hand-kept copy of the pipeline.
+    private func displayRenderSpec(for session: ImageSession) -> DisplayRenderSpec {
+        DisplayRenderSpec(
+            rotationSteps: session.rotationSteps,
+            straightenAngle: session.straightenAngle,
+            flipHorizontal: session.flipHorizontal,
+            flipVertical: session.flipVertical,
+            screenshotCropRect: session.screenshotCropRect,
+            photoAdjustments: session.photoAdjustments,
+            // Templates never apply to PDF pages (same guard as displayRenderSpec()).
+            wallpaper: session.isPDF ? nil : session.selectedWallpaper,
+            padding: session.editorPadding,
+            cornerRadius: session.editorCornerRadius,
+            aspectRatio: editorAspectRatios.first(where: { $0.id == session.editorAspectRatioID })?.ratio,
+            shadowIntensity: session.shadowIntensity,
+            alignment: session.screenshotAlignment,
+            backingScale: displayBackingScale
+        )
+    }
 
-        // Apply this session's rotation up front (same model as applyDisplayImage).
-        var cgSource = Self.rotateCGImage90(cgSourceOriginal, steps: session.rotationSteps, ciContext: ciContext)
-            ?? cgSourceOriginal
-
-        // Apply fine straighten after the 90° rotation, before crop.
-        if session.straightenAngle != 0,
-           let straightened = Self.rotateCGImageArbitrary(cgSource, degrees: session.straightenAngle, ciContext: ciContext) {
-            cgSource = straightened
-        }
-
-        // Mirror before the crop (same order as composeDisplayImage).
-        if session.flipHorizontal || session.flipVertical,
-           let flipped = Self.flipCGImage(cgSource,
-                                          horizontal: session.flipHorizontal,
-                                          vertical: session.flipVertical,
-                                          ciContext: ciContext) {
-            cgSource = flipped
-        }
-
-        var croppedCG = cgSource
-        if !session.screenshotCropRect.isEmpty {
-            let fullBounds = CGRect(x: 0, y: 0,
-                                    width: CGFloat(cgSource.width), height: CGFloat(cgSource.height))
-            let clampedCrop = session.screenshotCropRect.intersection(fullBounds)
-            if !clampedCrop.isEmpty, clampedCrop != fullBounds,
-               let cropped = cgSource.cropping(to: clampedCrop) {
-                croppedCG = cropped
-            }
-        }
-
-        // Apply photo adjustments for this session (if any).
-        if !session.photoAdjustments.isDefault {
-            croppedCG = session.photoAdjustments.apply(to: croppedCG, ciContext: ciContext)
-        }
-
-        var displayCG = croppedCG
-        // Templates never apply to PDF pages (mirrors the active-display guard
-        // `wallpaper: isPDFSession ? nil` in displayRenderSpec).
-        if !session.isPDF, let wallpaper = session.selectedWallpaper {
-            var editorTemplate = self.template
-            editorTemplate.padding = session.editorPadding
-            editorTemplate.cornerRadius = session.editorCornerRadius
-            editorTemplate.wallpaperSource = wallpaper
-            editorTemplate.watermarkSettings = WatermarkSettings()
-            let aspectRatio = editorAspectRatios.first(where: { $0.id == session.editorAspectRatioID })?.ratio
-            if let templated = try? session.templateRenderer.applyTemplate(
-                editorTemplate,
-                to: croppedCG,
-                backingScale: displayBackingScale,
-                targetAspectRatio: aspectRatio,
-                shadowIntensity: session.shadowIntensity,
-                alignment: session.screenshotAlignment
-            ) {
-                displayCG = templated
-            }
-        }
-
+    /// Writes a rendered display image into a non-active session — the
+    /// session-side twin of `commitDisplayImage`.
+    private func commitSessionDisplay(_ displayCG: CGImage, to session: ImageSession) {
         let size = CGSize(width: displayCG.width, height: displayCG.height)
         let nsImage = NSImage(size: size)
         nsImage.addRepresentation(NSBitmapImageRep(cgImage: displayCG))
@@ -1646,6 +1673,94 @@ struct EditorView: View {
         session.imagePixelSize = size
         session.cropRect = CGRect(origin: .zero, size: size)
         session.generateThumbnail(from: nsImage)
+    }
+
+    /// Synchronous render of a non-active session: updates its display image,
+    /// derived metadata, and thumbnail before returning. Supersedes any
+    /// background render still owed for it.
+    ///
+    /// Runs on `displayRenderQueue` (`.sync`) like `applyDisplayImage`, so a
+    /// session's TemplateRenderer caches are only ever touched by one render at
+    /// a time — a background job for the same session may be mid-flight.
+    private func renderSessionDisplay(_ session: ImageSession) {
+        renderCoordinator.cancelSiblingRender(session.id)
+        guard let rawImg = session.rawImage,
+              let source = rawImg.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        else { return }
+        let spec = displayRenderSpec(for: session)
+        let baseTemplate = template
+        let renderer = session.templateRenderer
+        let context = ciContext
+        let displayCG = Self.displayRenderQueue.sync {
+            Self.composeDisplayImage(source: source, spec: spec, template: baseTemplate,
+                                     renderer: renderer, ciContext: context)
+        }
+        commitSessionDisplay(displayCG, to: session)
+    }
+
+    /// Queues a render of a non-active session on `displayRenderQueue` instead
+    /// of blocking the main thread — applying a template to N open images used
+    /// to run N full renders on main before the UI could respond.
+    ///
+    /// Until it commits, the session's `image` is the previous look while its
+    /// settings and annotations are already the new ones. Every reader of
+    /// session display state calls `flushPendingDisplayRender()` first (switch,
+    /// save, export, print, close, drag), and that renders anything still owed
+    /// synchronously — keep that true for any new reader.
+    private func renderSessionDisplayInBackground(_ session: ImageSession) {
+        guard session.rawImage != nil else { return }
+        renderCoordinator.requestSiblingRender(session.id)
+        pumpSiblingRenders()
+    }
+
+    /// Starts the next owed sibling render. One job on the queue at a time, so
+    /// the active image's renders (and any `.sync` flush) wait behind at most
+    /// one sibling instead of the whole backlog. Inputs are read when the job
+    /// STARTS, so a queued session always renders its latest state.
+    private func pumpSiblingRenders() {
+        while !renderCoordinator.siblingRenderInFlight,
+              let next = renderCoordinator.nextSiblingRender() {
+            let id = next.id, token = next.token
+            guard id != activeSessionID,
+                  let session = sessions.first(where: { $0.id == id }),
+                  let source = session.rawImage?.cgImage(forProposedRect: nil, context: nil, hints: nil)
+            else {
+                // Gone, now active (its own pipeline owns it), or not decoded.
+                renderCoordinator.cancelSiblingRender(id)
+                continue
+            }
+            let spec = displayRenderSpec(for: session)
+            let baseTemplate = template
+            let renderer = session.templateRenderer
+            let context = ciContext
+            renderCoordinator.siblingRenderInFlight = true
+            Self.displayRenderQueue.async {
+                let displayCG = Self.composeDisplayImage(source: source, spec: spec, template: baseTemplate,
+                                                         renderer: renderer, ciContext: context)
+                DispatchQueue.main.async {
+                    renderCoordinator.siblingRenderInFlight = false
+                    // Dropped if a newer request or a synchronous flush has
+                    // superseded it — that one renders the current state.
+                    if renderCoordinator.completeSiblingRender(id, token: token),
+                       let session = sessions.first(where: { $0.id == id }) {
+                        commitSessionDisplay(displayCG, to: session)
+                    }
+                    pumpSiblingRenders()
+                }
+            }
+        }
+    }
+
+    /// Renders, synchronously, every sibling whose background render has not
+    /// committed yet. Called from `flushPendingDisplayRender()`.
+    private func flushPendingSiblingRenders() {
+        for id in renderCoordinator.drainSiblingRenders() {
+            // The active image is owned by its own pipeline; rendering it from
+            // the session's (possibly stale) fields would overwrite it.
+            guard id != activeSessionID,
+                  let session = sessions.first(where: { $0.id == id }) else { continue }
+            renderSessionDisplay(session)
+        }
     }
 
     /// Decode the active session's image off the main thread. The UI stays
@@ -1898,6 +2013,10 @@ struct EditorView: View {
     /// template settings. Call before exports, session switches, and geometry
     /// edits that read annotation positions.
     private func flushPendingDisplayRender() {
+        // Other open images first: their settings and annotations may already
+        // be ahead of a bitmap still rendering in the background, and every
+        // caller of this is about to read session state.
+        flushPendingSiblingRenders()
         guard renderCoordinator.isDirty, let rawImg = rawImage else { return }
         applyDisplayImage(from: rawImg)
     }
@@ -1976,8 +2095,10 @@ struct EditorView: View {
             let fullBounds = CGRect(x: 0, y: 0,
                                     width: CGFloat(cgSource.width), height: CGFloat(cgSource.height))
             let clampedCrop = spec.screenshotCropRect.intersection(fullBounds)
+            // Through the renderer so the same source + crop yields the same
+            // CGImage instance — its flatten cache is keyed by identity.
             if !clampedCrop.isEmpty, clampedCrop != fullBounds,
-               let cropped = cgSource.cropping(to: clampedCrop) {
+               let cropped = renderer.croppedSource(cgSource, to: clampedCrop) {
                 croppedCG = cropped
             }
         }
@@ -1998,15 +2119,22 @@ struct EditorView: View {
             editorTemplate.cornerRadius = spec.cornerRadius
             editorTemplate.wallpaperSource = wallpaper
             editorTemplate.watermarkSettings = WatermarkSettings()
-            if let templated = try? renderer.applyTemplate(
-                editorTemplate,
-                to: croppedCG,
-                backingScale: spec.backingScale,
-                targetAspectRatio: spec.aspectRatio,
-                shadowIntensity: spec.shadowIntensity,
-                alignment: spec.alignment
-            ) {
-                displayCG = templated
+            do {
+                displayCG = try renderer.applyTemplate(
+                    editorTemplate,
+                    to: croppedCG,
+                    backingScale: spec.backingScale,
+                    targetAspectRatio: spec.aspectRatio,
+                    shadowIntensity: spec.shadowIntensity,
+                    alignment: spec.alignment
+                )
+            } catch {
+                // The editor's state already says the template is applied, so
+                // a silent fall-back to the bare image is a lie. A missing
+                // wallpaper file no longer lands here (see
+                // `TemplateRenderer.missingWallpaperPath`); this is context /
+                // image allocation failing.
+                NSLog("SimplShot: template render failed: \(error.localizedDescription)")
             }
         }
         return displayCG
@@ -2036,10 +2164,35 @@ struct EditorView: View {
             cropRect = canvas
         }
         updateFitScale(viewSize: lastViewSize)
+        reportMissingWallpaperIfNeeded()
         // Keep the active image's own thumbnail in step with its live display,
         // so the strip updates while you stay on the image (e.g. changing the
         // background) instead of only after switching away and back.
         scheduleActiveThumbnailRefresh()
+    }
+
+    /// Tells the user once when the background image behind the current template
+    /// can't be loaded; the canvas is drawn with a plain gray stand-in so the
+    /// layout (and annotation positions) still match the template.
+    private func reportMissingWallpaperIfNeeded() {
+        guard let missing = templateRenderer.missingWallpaperPath else {
+            reportedMissingWallpaper = nil
+            return
+        }
+        guard reportedMissingWallpaper != missing else { return }
+        reportedMissingWallpaper = missing
+        DispatchQueue.main.async {
+            let alert = NSAlert()
+            alert.messageText = String(localized: "Background image not found")
+            alert.informativeText = String(localized: "The image for this background is missing or can't be read, so a plain gray background is shown instead. Choose another background.")
+            alert.alertStyle = .warning
+            alert.addButton(withTitle: String(localized: "OK"))
+            if let window = hostingWindow {
+                alert.beginSheetModal(for: window)
+            } else {
+                alert.runModal()
+            }
+        }
     }
 
     /// Debounced refresh of the active session's thumbnail from its current
@@ -2589,7 +2742,10 @@ struct EditorView: View {
         // annotations would land offset. The handlers skip their shifts while
         // isApplyingTemplatePreset is set.
         let newAspectID = normalizedAspectRatioID(template.aspectRatioID)
-        if let rawImage {
+        // A PDF page renders without the template (displayRenderSpec forces its
+        // wallpaper to nil), so its canvas doesn't move and neither may its
+        // annotations.
+        if let rawImage, !isPDFSession {
             let cropSize = screenshotCropRect.isEmpty ? rawImage.size : screenshotCropRect.size
             let oldOrigin: CGPoint = selectedWallpaper != nil
                 ? screenshotOriginInTemplatedCanvas(
@@ -2621,8 +2777,7 @@ struct EditorView: View {
     }
 
     private func overwriteSelectedTemplate() {
-        guard let appSettings,
-              let selectedTemplate = appSettings.selectedEditorTemplate
+        guard let selectedTemplate = windowTemplate
         else { return }
 
         let alert = NSAlert()
@@ -2637,7 +2792,7 @@ struct EditorView: View {
 
     private func saveCurrentTemplateSetup() {
         guard let appSettings,
-              let id = appSettings.selectedEditorTemplateID,
+              let id = windowTemplateID,
               let index = appSettings.editorTemplates.firstIndex(where: { $0.id == id })
         else { return }
 
@@ -2684,6 +2839,7 @@ struct EditorView: View {
         )
         appSettings.editorTemplates.append(template)
         appSettings.selectedEditorTemplateID = template.id
+        windowTemplateID = template.id
     }
 
     private func suggestedTemplateName(existing names: [String]) -> String {
@@ -5147,6 +5303,10 @@ struct EditorView: View {
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
         _ = formatPicker  // keep alive until the panel closes
+        // Again: background renders of the other images may have been queued
+        // (or still be running) while the panel was up, and the PDF branch
+        // below reads every session.
+        flushPendingDisplayRender()
 
         // Branch on the URL, not on the popup: the user can type ".png" into
         // the name field directly, and the panel is free to append an extension
@@ -5809,7 +5969,59 @@ private final class DisplayRenderCoordinator {
         return g == generation
     }
 
+    // MARK: Sibling (non-active session) renders — main-thread only.
+
+    /// Sessions owed a background render, with the token of the latest request.
+    /// Presence means "owed"; tokens come from one global counter, so a job
+    /// cancelled and re-requested can never be mistaken for the new request.
+    private var siblingTokens: [UUID: Int] = [:]
+    /// Not-yet-started requests, oldest first.
+    private var siblingQueue: [UUID] = []
+    private var siblingTokenCounter = 0
+    /// One sibling job on the render queue at a time (see `pumpSiblingRenders`).
+    var siblingRenderInFlight = false
+
+    /// Asks for (another) render of `id`. A request made while its job is in
+    /// flight supersedes that job's result and queues a fresh one.
+    func requestSiblingRender(_ id: UUID) {
+        siblingTokenCounter += 1
+        siblingTokens[id] = siblingTokenCounter
+        if !siblingQueue.contains(id) { siblingQueue.append(id) }
+    }
+
+    /// The next request to start, skipping any cancelled since it was queued.
+    func nextSiblingRender() -> (id: UUID, token: Int)? {
+        while !siblingQueue.isEmpty {
+            let id = siblingQueue.removeFirst()
+            if let token = siblingTokens[id] { return (id, token) }
+        }
+        return nil
+    }
+
+    /// True (and the render is no longer owed) if `token` is still the latest
+    /// request for `id` — the job's result may be committed.
+    func completeSiblingRender(_ id: UUID, token: Int) -> Bool {
+        guard siblingTokens[id] == token else { return false }
+        siblingTokens[id] = nil
+        return true
+    }
+
+    func cancelSiblingRender(_ id: UUID) {
+        siblingTokens[id] = nil
+        siblingQueue.removeAll { $0 == id }
+    }
+
+    /// Every session still owed a render; clears them all (the caller renders
+    /// them synchronously, so an in-flight job's late result is dropped).
+    func drainSiblingRenders() -> [UUID] {
+        let ids = Array(siblingTokens.keys)
+        siblingTokens.removeAll()
+        siblingQueue.removeAll()
+        return ids
+    }
+
     /// Supersedes all pending work and clears bookkeeping (session switches).
+    /// Leaves sibling renders alone — they belong to other sessions.
     func invalidate() {
         lastCommittedGeneration = advanceGeneration()
         cumulativeShift = .zero

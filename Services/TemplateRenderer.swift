@@ -1,4 +1,5 @@
 import AppKit
+import Accelerate
 import CoreGraphics
 
 enum TemplateRenderError: LocalizedError {
@@ -19,10 +20,223 @@ enum TemplateRenderError: LocalizedError {
 }
 
 class TemplateRenderer {
-    private enum ShadowStyle {
-        static let maxOpacity: CGFloat = 0.5
-        static let maxBlur: CGFloat = 60
-        static let maxYOffset: CGFloat = 28
+    /// The drop shadow under the screenshot: a STACK of two layers, as CSS
+    ///
+    ///     box-shadow: 0 4px 8px rgba(53, 76, 107, 0.15),
+    ///                 0 28px 50px rgba(53, 76, 107, 0.18);
+    ///
+    /// — a small, sharp contact shadow hugging the window and a wide, soft one
+    /// below it, in a cool slate rather than black. Values are in points at
+    /// 100% Shadow; up to there the slider scales every layer's offset, blur
+    /// and opacity together. Blur is the CSS blur radius, which is what
+    /// `setShadow`'s `blur` corresponds to (WebKit hands it to CG unchanged).
+    ///
+    /// The slider goes on to `maxIntensity` (200%) for dark backgrounds, and
+    /// past 100% it changes CHARACTER rather than just size: opacity ramps up
+    /// steeply, geometry only a little, and the colour slides from slate to
+    /// black (all the way by 150%). The colour is the part that matters —
+    /// slate is LIGHTER than a dark background, so a slate shadow composited
+    /// over one brightens it into a faint blue glow, and no amount of extra
+    /// opacity or blur makes that read as a shadow. More blur would only
+    /// spread the same alpha thinner.
+    ///
+    /// It also ADAPTS to the background (`backgroundLightness`): below an L*
+    /// of `adaptFromLightness` the colour is pulled toward black and the opacity up,
+    /// so at the same slider value the shadow reads about as strong on a dark
+    /// wallpaper as the CSS stack does on a light one (tuned on ΔL* just below
+    /// the window at 100%: ~7 on light grey; 6–9 on graphite, vermilion,
+    /// cobalt, rose, the dark gradients; ~5 on near-black). Light
+    /// backgrounds — L* ≥ `adaptFromLightness` — get the CSS untouched.
+    ///
+    /// Shared by the renderer and the Settings › Template preview
+    /// (`TemplatePreviewView`) so the two can't drift.
+    enum ShadowStyle {
+        struct Layer {
+            let offsetY: CGFloat
+            let blur: CGFloat
+            let opacity: CGFloat
+        }
+        static let layers: [Layer] = [
+            Layer(offsetY: 4, blur: 8, opacity: 0.15),
+            Layer(offsetY: 28, blur: 50, opacity: 0.18),
+        ]
+        static let red: CGFloat = 53 / 255
+        static let green: CGFloat = 76 / 255
+        static let blue: CGFloat = 107 / 255
+
+        /// Top of the Shadow slider. 0…1 is the CSS stack scaled down; above
+        /// 1 is the "go further" range described on `ShadowStyle`.
+        static let maxIntensity: Double = 2
+
+        static func clamped(_ intensity: Double) -> CGFloat {
+            CGFloat(max(0, min(maxIntensity, intensity)))
+        }
+        /// Multiplier on each layer's offset and blur.
+        static func geometryScale(_ i: CGFloat) -> CGFloat {
+            i <= 1 ? i : 1 + 0.25 * (i - 1)
+        }
+        /// One layer's opacity. Up to 100% it is the CSS opacity, raised by
+        /// the background's `boost`, scaled by the slider. Past 100% it runs
+        /// on linearly to 4× that (capped at 1) at 200%. Interpolating to a
+        /// capped target, rather than multiplying, keeps the upper range
+        /// alive on a dark background, where the boost alone already gets
+        /// close to opaque — multiplied, 150% and 200% came out identical.
+        static func opacity(_ base: CGFloat, intensity i: CGFloat, boost: CGFloat) -> CGFloat {
+            let atFull = min(1, base * boost)
+            guard i > 1 else { return atFull * i }
+            let atMax = min(1, base * boost * 4)
+            return atFull + (atMax - atFull) * min(1, i - 1)
+        }
+        /// Multiplier on the slate colour from the slider alone: 1 up to
+        /// 100%, 0 (black) from 150%.
+        static func shade(_ i: CGFloat) -> CGFloat {
+            1 - min(1, max(0, 2 * (i - 1)))
+        }
+
+        /// Backgrounds at least this light (L*/100) get the CSS unchanged.
+        static let adaptFromLightness: CGFloat = 0.65
+        /// Opacity multiplier on a black background (linear in darkness).
+        static let darkBoost: CGFloat = 5
+
+        /// How the shadow adapts to a background of this lightness (L*/100;
+        /// nil = unknown, no adaptation): `shade` multiplies the colour,
+        /// `boost` the opacity.
+        static func adaptation(backgroundLightness l: CGFloat?) -> (shade: CGFloat, boost: CGFloat) {
+            guard let l else { return (1, 1) }
+            let darkness = max(0, min(1, (adaptFromLightness - l) / adaptFromLightness))
+            return (1 - darkness, 1 + (darkBoost - 1) * darkness)
+        }
+    }
+
+    /// Average perceptual lightness (CIE L*, scaled to 0…1) of a wallpaper —
+    /// what the shadow adapts to. L*, not gamma-encoded luma: luma rates
+    /// saturated colours far darker than they look (vermilion, cobalt), and
+    /// adapting on it made the shadow heavier on those than on grey.
+    ///
+    /// Taken from the wallpaper's definition, not the rendered canvas, so it
+    /// is independent of canvas size — a padding drag never changes it and
+    /// never misses the shadow sprite cache — and the Settings preview gets
+    /// the identical number. Colours are averaged as linear luminance, then
+    /// converted. Translucency counts as light (the exported PNG's shadow
+    /// then sits over whatever is behind it, most likely not dark), erring
+    /// toward the unadapted CSS look. nil when it can't be determined.
+    ///
+    /// Gradients average along their axis; a radial one weights its outer
+    /// colour by area in reality, which this ignores — it only has to tell a
+    /// dark wallpaper from a light one.
+    static func backgroundLightness(_ source: WallpaperSource) -> CGFloat? {
+        let luminance: CGFloat?
+        switch source {
+        case .customColor(let c):
+            luminance = Self.luminance(c)
+        case .builtInGradient(let gradient):
+            luminance = gradientLuminance(gradient.gradientDefinition)
+        case .customGradient(let definition):
+            luminance = gradientLuminance(definition)
+        case .customImage(let path):
+            luminance = imageLuminance(path: path)
+        }
+        return luminance.map(lightness(fromLuminance:))
+    }
+
+    /// sRGB-encoded component → linear.
+    private static func linear(_ c: CGFloat) -> CGFloat {
+        c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+    }
+
+    /// Relative luminance Y, with the transparent share counted as white.
+    private static func luminance(_ c: CodableColor) -> CGFloat {
+        let y = 0.2126 * linear(c.red) + 0.7152 * linear(c.green) + 0.0722 * linear(c.blue)
+        return y * c.alpha + (1 - c.alpha)
+    }
+
+    /// CIE L* / 100 for a relative luminance.
+    private static func lightness(fromLuminance y: CGFloat) -> CGFloat {
+        let l = y > 0.008856 ? 116 * pow(y, 1.0 / 3) - 16 : 903.3 * y
+        return max(0, min(1, l / 100))
+    }
+
+    private static func gradientLuminance(_ definition: GradientDefinition) -> CGFloat? {
+        let locations = definition.resolvedLocations
+        guard !definition.colors.isEmpty, locations.count == definition.colors.count else { return nil }
+        let ys = definition.colors.map(luminance)
+        // Flat ends beyond the first/last stop, then the mean of each
+        // segment between stops (linear in the stored components, which is
+        // close enough in Y for this purpose).
+        var total = ys[0] * locations[0] + ys[ys.count - 1] * (1 - locations[locations.count - 1])
+        for i in 0..<(ys.count - 1) {
+            total += (ys[i] + ys[i + 1]) / 2 * (locations[i + 1] - locations[i])
+        }
+        return total
+    }
+
+    private static let imageLuminanceCache = NSCache<NSString, NSNumber>()
+
+    /// Mean luminance of a custom wallpaper, cached per path (~10 ms once).
+    /// Measured: a single 1×1 draw is NOT a mean (a half-black/half-white
+    /// image came back as Y 0.22, not 0.5), while a 64×64 grid at `.high`
+    /// gets it right, so the grid is drawn and its cells averaged here in
+    /// linear light. CG still averages *within* a cell in encoded space, so
+    /// detail finer than a cell reads a little dark — fine for telling a
+    /// dark wallpaper from a light one.
+    private static func imageLuminance(path: String) -> CGFloat? {
+        if let cached = imageLuminanceCache.object(forKey: path as NSString) {
+            return CGFloat(cached.doubleValue)
+        }
+        let side = 64
+        guard let image = decodedCustomImage(path: path),
+              let ctx = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8,
+                                  bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = ctx.data?.assumingMemoryBound(to: UInt8.self)
+        else { return nil }
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        var total: CGFloat = 0
+        for i in 0..<(side * side) {
+            let o = i * 4
+            let a = CGFloat(data[o + 3]) / 255
+            // Premultiplied: un-premultiply to get the colour, then count
+            // the transparent share as white, as `luminance(_:)` does.
+            let color = a > 0
+                ? CodableColor(red: CGFloat(data[o]) / 255 / a, green: CGFloat(data[o + 1]) / 255 / a,
+                               blue: CGFloat(data[o + 2]) / 255 / a, alpha: a)
+                : CodableColor(red: 1, green: 1, blue: 1, alpha: 0)
+            total += luminance(color)
+        }
+        let value = total / CGFloat(side * side)
+        imageLuminanceCache.setObject(NSNumber(value: Double(value)), forKey: path as NSString)
+        return value
+    }
+
+    /// One layer resolved to device pixels for a render.
+    private struct ResolvedShadowLayer {
+        let blur: CGFloat
+        let offsetY: CGFloat   // CG space: negative = down
+        let alpha: CGFloat
+        let shade: CGFloat     // multiplier on the slate colour (0 = black)
+    }
+
+    /// The shadow stack at this intensity and backing scale, dropping layers
+    /// that would draw nothing.
+    private static func shadowLayers(
+        intensity: CGFloat,
+        backingScale: CGFloat,
+        backgroundLightness: CGFloat?
+    ) -> [ResolvedShadowLayer] {
+        let geometry = ShadowStyle.geometryScale(intensity)
+        let adapt = ShadowStyle.adaptation(backgroundLightness: backgroundLightness)
+        let shade = ShadowStyle.shade(intensity) * adapt.shade
+        return ShadowStyle.layers.compactMap { layer in
+            let alpha = ShadowStyle.opacity(layer.opacity, intensity: intensity, boost: adapt.boost)
+            guard alpha > 0 else { return nil }
+            return ResolvedShadowLayer(
+                blur: layer.blur * backingScale * geometry,
+                offsetY: -layer.offsetY * backingScale * geometry,
+                alpha: alpha,
+                shade: shade
+            )
+        }
     }
 
     // Cache for flattenNativeCorners — keyed by source image identity.
@@ -33,6 +247,28 @@ class TemplateRenderer {
     private var cachedFlattenedImage: CGImage?
     private var cachedFlattenSource: CGImage?
     private var cachedFlattenScale: CGFloat = 0
+
+    // Cache for the cropped screenshot handed to applyTemplate. The flatten
+    // cache above is keyed by image IDENTITY, and `CGImage.cropping(to:)`
+    // returns a new object every call — so with any crop applied, every render
+    // (each slider tick, each template switch) missed it and re-flattened the
+    // whole screenshot. Returning the same cropped instance for the same
+    // source + rect lets it hit. Touched only on displayRenderQueue, like the
+    // rest of this renderer's caches.
+    private var cachedCropSource: CGImage?
+    private var cachedCropRect: CGRect = .null
+    private var cachedCrop: CGImage?
+
+    func croppedSource(_ image: CGImage, to rect: CGRect) -> CGImage? {
+        if image === cachedCropSource, rect == cachedCropRect, let cached = cachedCrop {
+            return cached
+        }
+        guard let cropped = image.cropping(to: rect) else { return nil }
+        cachedCropSource = image
+        cachedCropRect = rect
+        cachedCrop = cropped
+        return cropped
+    }
 
     private func cachedFlattenNativeCorners(_ image: CGImage, backingScale: CGFloat) -> CGImage {
         if image === cachedFlattenSource, backingScale == cachedFlattenScale,
@@ -54,32 +290,75 @@ class TemplateRenderer {
     private var cachedBackgroundKey: String = ""
 
     // Cache for the pre-blurred drop-shadow sprite. Keyed by shape size, corner
-    // radii, and shadow parameters; canvas size and position don't matter, so
-    // padding/alignment/aspect drags hit this cache on every frame.
+    // radii, and shadow parameters (or, for the square-cornered branch, the
+    // screenshot whose alpha casts it); canvas size and position don't matter,
+    // so padding/alignment/aspect drags hit this cache on every frame.
     private var cachedShadowSprite: CGImage?
     private var cachedShadowSpriteKey: String = ""
     private var cachedShadowSpriteMargin: CGFloat = 0
+    /// Retained so the identity in an image-shadow key can never alias a new
+    /// image allocated at a freed one's address (same reason as the flatten cache).
+    private var cachedShadowSource: CGImage?
 
-    /// Renders (or returns cached) the blurred squircle drop shadow as a
-    /// standalone sprite. The shape is drawn far outside the sprite with a
-    /// compensating shadow offset, so only the shadow lands inside it.
-    /// `margin` is the sprite's padding around the nominal shape rect.
+    /// A drop shadow ready to blit 1:1, its origin at the screenshot's origin
+    /// minus `margin` on both axes.
+    struct ShadowSprite {
+        let sprite: CGImage
+        let margin: CGFloat
+    }
+
+    /// How much smaller than full resolution the shadow is rendered.
+    ///
+    /// The CG shadow blur is the single most expensive thing in a template
+    /// render — its cost grows with pixel count × blur radius, so rendering at
+    /// 1/d is ~d³ cheaper. Measured on a 2880×1800 shape at full intensity
+    /// (120px blur): 104 ms at full resolution; 2 ms at d = 4 plus 6 ms to
+    /// scale it back up (below), and the result differs from the
+    /// full-resolution one by at most 2/255 in alpha anywhere outside the
+    /// screenshot (the shadow's own alpha peaks at 128/255). Half and 0.2
+    /// intensity: 42 → ~5 ms and 22 → ~5 ms, same error bound. A blur is a
+    /// low-pass filter, so it has no detail for the
+    /// lower resolution to lose — as long as the blur stays several pixels wide
+    /// AT the reduced resolution, hence `blur / 8` (≥ 8px after scaling) and no
+    /// reduction at all for a faint, tight shadow.
+    ///
+    /// ⚠️ The small sprite is scaled back up ONCE, with vImage, into a
+    /// full-size cached sprite. Leaving it
+    /// small and letting `context.draw` stretch it looks the same but costs
+    /// ~35 ms per blit — on EVERY render, padding-drag frames included —
+    /// against ~4 ms for a 1:1 blit.
+    static func shadowDownscale(forBlur blur: CGFloat) -> CGFloat {
+        min(4, max(1, (blur / 8).rounded(.down)))
+    }
+
+    /// Renders (or returns cached) a blurred drop shadow as a standalone
+    /// sprite. `drawShape` draws the casting shape (opaque) into `rect`, in a
+    /// context whose CTM maps full-resolution coordinates onto the reduced
+    /// sprite; the shape is placed far outside the sprite with a compensating
+    /// shadow offset, so only the shadow lands inside it.
     private func shadowSprite(
+        key shapeKey: String,
         shapeSize: CGSize,
-        radii: (tl: CGFloat, tr: CGFloat, bl: CGFloat, br: CGFloat),
-        blur: CGFloat,
-        offsetY: CGFloat,
-        alpha: CGFloat
-    ) -> (sprite: CGImage, margin: CGFloat)? {
-        guard shapeSize.width > 0, shapeSize.height > 0 else { return nil }
-        let margin = ceil(blur * 2 + abs(offsetY))
-        let key = "\(shapeSize.width)x\(shapeSize.height)_\(radii.tl)_\(radii.tr)_\(radii.bl)_\(radii.br)_\(blur)_\(offsetY)_\(alpha)"
+        layers: [ResolvedShadowLayer],
+        drawShape: (CGContext, CGRect) -> Void
+    ) -> ShadowSprite? {
+        guard shapeSize.width > 0, shapeSize.height > 0, !layers.isEmpty else { return nil }
+        // Room for the widest-reaching layer.
+        let margin = layers.map { ceil($0.blur * 2 + abs($0.offsetY)) }.max() ?? 0
+        let layerKey = layers.map { "\($0.blur)_\($0.offsetY)_\($0.alpha)_\($0.shade)" }.joined(separator: "|")
+        let key = "\(shapeKey)_\(shapeSize.width)x\(shapeSize.height)_\(layerKey)"
         if key == cachedShadowSpriteKey, let cached = cachedShadowSprite {
-            return (cached, cachedShadowSpriteMargin)
+            return ShadowSprite(sprite: cached, margin: cachedShadowSpriteMargin)
         }
 
-        let spriteW = Int(shapeSize.width + margin * 2)
-        let spriteH = Int(shapeSize.height + margin * 2)
+        let fullW = shapeSize.width + margin * 2
+        let fullH = shapeSize.height + margin * 2
+        // All layers share one sprite (one cache entry, one blit per frame),
+        // so the TIGHTEST blur sets the resolution — it is the one with
+        // detail to lose.
+        let d = Self.shadowDownscale(forBlur: layers.map(\.blur).min() ?? 0)
+        let spriteW = Int(ceil(fullW / d))
+        let spriteH = Int(ceil(fullH / d))
         guard let ctx = CGContext(
             data: nil,
             width: spriteW,
@@ -90,27 +369,104 @@ class TemplateRenderer {
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ) else { return nil }
 
-        // Draw the shape shifted entirely out of view; the compensating shadow
-        // offset puts only its shadow back inside the sprite.
-        let outOfView = CGFloat(spriteW) + blur * 4
-        ctx.setShadow(
-            offset: CGSize(width: outOfView, height: offsetY),
-            blur: blur,
-            color: CGColor(gray: 0, alpha: alpha)
-        )
+        // Geometry stays in full-resolution units through the CTM. Shadow
+        // offset and blur do NOT follow the CTM — CG takes them in device
+        // pixels — so they are divided by d by hand.
+        ctx.scaleBy(x: 1 / d, y: 1 / d)
+        // One off-view draw of the shape per layer, each casting its own
+        // shadow into the sprite. Same-coloured layers composited source-over
+        // are order-independent, so this stacks exactly as CSS does.
+        let maxBlur = layers.map(\.blur).max() ?? 0
+        let outOfView = fullW + maxBlur * 4
         let shapeRect = CGRect(x: margin - outOfView, y: margin,
                                width: shapeSize.width, height: shapeSize.height)
-        ctx.addPath(squirclePath(in: shapeRect, topLeft: radii.tl, topRight: radii.tr,
-                                 bottomLeft: radii.bl, bottomRight: radii.br))
-        ctx.setFillColor(CGColor(gray: 0, alpha: 1))
-        ctx.fillPath()
+        for layer in layers {
+            ctx.setShadow(
+                offset: CGSize(width: outOfView / d, height: layer.offsetY / d),
+                blur: layer.blur / d,
+                color: CGColor(srgbRed: ShadowStyle.red * layer.shade,
+                               green: ShadowStyle.green * layer.shade,
+                               blue: ShadowStyle.blue * layer.shade, alpha: layer.alpha)
+            )
+            drawShape(ctx, shapeRect)
+        }
 
-        guard let sprite = ctx.makeImage() else { return nil }
+        guard let sprite = d > 1
+                ? Self.upscaled(ctx, width: spriteW, height: spriteH, by: Int(d))
+                : ctx.makeImage()
+        else { return nil }
         cachedShadowSprite = sprite
         cachedShadowSpriteKey = key
         cachedShadowSpriteMargin = margin
-        return (sprite, margin)
+        return ShadowSprite(sprite: sprite, margin: margin)
     }
+
+    /// Scales a bitmap context's contents up by an integer factor with vImage
+    /// (see `shadowDownscale` for why not `context.draw`). The result is
+    /// `width·factor × height·factor`: the reduced grid is anchored at the
+    /// bottom-left, so it overshoots the full extent by up to factor−1 px on
+    /// the top/right, where the shadow has long faded to nothing — and the
+    /// blit is anchored bottom-left too, so nothing shifts.
+    private static func upscaled(_ ctx: CGContext, width: Int, height: Int, by factor: Int) -> CGImage? {
+        guard let srcData = ctx.data else { return nil }
+        let outW = width * factor
+        let outH = height * factor
+        guard let out = CGContext(
+            data: nil,
+            width: outW,
+            height: outH,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ), let dstData = out.data else { return nil }
+        var src = vImage_Buffer(data: srcData, height: vImagePixelCount(height),
+                                width: vImagePixelCount(width), rowBytes: ctx.bytesPerRow)
+        var dst = vImage_Buffer(data: dstData, height: vImagePixelCount(outH),
+                                width: vImagePixelCount(outW), rowBytes: out.bytesPerRow)
+        // Channel-order agnostic (each channel is resampled the same way), so
+        // RGBA in the "ARGB" call is fine.
+        guard vImageScale_ARGB8888(&src, &dst, nil, vImage_Flags(kvImageNoFlags)) == kvImageNoError
+        else { return nil }
+        return out.makeImage()
+    }
+
+    /// Blits a shadow sprite 1:1 under a screenshot placed at `screenshotRect`.
+    private func drawShadow(_ shadow: ShadowSprite, under screenshotRect: CGRect, in context: CGContext) {
+        context.draw(shadow.sprite, in: CGRect(
+            x: screenshotRect.minX - shadow.margin,
+            y: screenshotRect.minY - shadow.margin,
+            width: CGFloat(shadow.sprite.width),
+            height: CGFloat(shadow.sprite.height)
+        ))
+    }
+
+    // MARK: Missing wallpaper
+
+    private let failureLock = NSLock()
+    private var _missingWallpaperPath: String?
+
+    /// Path of a custom wallpaper the LAST `applyTemplate` could not load (nil
+    /// when it loaded, or the wallpaper isn't an image). Written on the render
+    /// queue, read on main after the render lands, hence the lock.
+    ///
+    /// A missing file used to throw out of `applyTemplate`; the display
+    /// pipeline's `try?` then showed the bare image while the editor's state
+    /// (wallpaper, padding, annotation shift) claimed the template was applied.
+    /// Now the canvas keeps its geometry and gets `fallbackBackground`, and the
+    /// editor reads this to tell the user.
+    var missingWallpaperPath: String? {
+        failureLock.lock(); defer { failureLock.unlock() }
+        return _missingWallpaperPath
+    }
+
+    private func setMissingWallpaperPath(_ path: String?) {
+        failureLock.lock(); defer { failureLock.unlock() }
+        _missingWallpaperPath = path
+    }
+
+    /// Neutral stand-in for a wallpaper image that cannot be loaded.
+    private static let fallbackBackground = CGColor(gray: 0.82, alpha: 1)
 
     func applyTemplate(
         _ template: ScreenshotTemplate,
@@ -143,6 +499,8 @@ class TemplateRenderer {
             baseHeight: baseCanvasHeight,
             targetAspectRatio: targetAspectRatio
         )
+
+        setMissingWallpaperPath(nil)
 
         let colorSpace = CGColorSpaceCreateDeviceRGB()
         guard let context = CGContext(
@@ -184,7 +542,15 @@ class TemplateRenderer {
                 drawGradient(gradient.gradientDefinition, in: context,
                              rect: canvasRect, backingScale: backingScale)
             case .customImage(let path):
-                try drawCustomImage(path: path, in: context, rect: canvasRect)
+                do {
+                    try drawCustomImage(path: path, in: context, rect: canvasRect)
+                } catch {
+                    // Keep the template's geometry (padding, corners, shadow)
+                    // so annotations stay aligned; flag it for the editor.
+                    setMissingWallpaperPath(path)
+                    context.setFillColor(Self.fallbackBackground)
+                    context.fill(canvasRect)
+                }
             case .customColor(let color):
                 context.setFillColor(color.cgColor)
                 context.fill(canvasRect)
@@ -192,8 +558,15 @@ class TemplateRenderer {
                 drawGradient(definition, in: context,
                              rect: canvasRect, backingScale: backingScale)
             }
-            cachedBackgroundImage = context.makeImage()
-            cachedBackgroundKey = bgKey
+            // Never cache the stand-in: the file may come back, and a cache hit
+            // would also skip the flag above on the next render.
+            if missingWallpaperPath == nil {
+                cachedBackgroundImage = context.makeImage()
+                cachedBackgroundKey = bgKey
+            } else {
+                cachedBackgroundImage = nil
+                cachedBackgroundKey = ""
+            }
         }
 
         // 2. Screenshot placement rect — the free space is distributed by the
@@ -234,7 +607,8 @@ class TemplateRenderer {
         // clipped to the squircle (transparent outside it, anti-aliased at the edge).
         // Drawing that intermediate image with setShadow active casts the shadow from the
         // squircle's alpha edge — no black fill underneath, no border artifact.
-        let clampedShadowIntensity = CGFloat(max(0, min(1, shadowIntensity)))
+        let clampedShadowIntensity = ShadowStyle.clamped(shadowIntensity)
+        let wallpaperLightness = clampedShadowIntensity > 0 ? Self.backgroundLightness(template.wallpaperSource) : nil
 
         if anyRounded {
             // Pre-process: eliminate native macOS rounded-corner transparency.
@@ -250,18 +624,19 @@ class TemplateRenderer {
             // shadow blur over the whole canvas on every frame.
             if clampedShadowIntensity > 0,
                let shadow = shadowSprite(
+                   key: "squircle_\(rTL)_\(rTR)_\(rBL)_\(rBR)",
                    shapeSize: screenshotRect.size,
-                   radii: (rTL, rTR, rBL, rBR),
-                   blur: ShadowStyle.maxBlur * backingScale * clampedShadowIntensity,
-                   offsetY: -ShadowStyle.maxYOffset * backingScale * clampedShadowIntensity,
-                   alpha: ShadowStyle.maxOpacity * clampedShadowIntensity
+                   layers: Self.shadowLayers(intensity: clampedShadowIntensity, backingScale: backingScale,
+                                             backgroundLightness: wallpaperLightness),
+                   drawShape: { ctx, rect in
+                       ctx.addPath(self.squirclePath(in: rect, topLeft: rTL, topRight: rTR,
+                                                     bottomLeft: rBL, bottomRight: rBR))
+                       ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+                       ctx.fillPath()
+                   }
                ) {
-                context.draw(shadow.sprite, in: CGRect(
-                    x: screenshotRect.minX - shadow.margin,
-                    y: screenshotRect.minY - shadow.margin,
-                    width: CGFloat(shadow.sprite.width),
-                    height: CGFloat(shadow.sprite.height)
-                ))
+                cachedShadowSource = nil   // the cached key no longer names an image
+                drawShadow(shadow, under: screenshotRect, in: context)
             }
 
             // Then the screenshot clipped to the squircle. The clip's
@@ -274,15 +649,25 @@ class TemplateRenderer {
             context.draw(opaqueScreenshot, in: screenshotRect)
             context.restoreGState()
         } else {
-            // No corner radius — draw with shadow; CG uses the image's alpha for shadow shape.
-            context.saveGState()
-            context.setShadow(
-                offset: CGSize(width: 0, height: -ShadowStyle.maxYOffset * backingScale * clampedShadowIntensity),
-                blur: ShadowStyle.maxBlur * backingScale * clampedShadowIntensity,
-                color: CGColor(gray: 0, alpha: ShadowStyle.maxOpacity * clampedShadowIntensity)
-            )
+            // No corner radius — the shadow is cast by the screenshot's own
+            // alpha (its native rounded window corners included), as a cached
+            // sprite like the rounded branch. This used to be a `setShadow`
+            // draw over the full canvas on EVERY render — uncached, at full
+            // resolution, the most expensive line in the renderer. CG paints
+            // a shadowed draw as shadow-then-image, so sprite-then-image is
+            // the same layering.
+            if clampedShadowIntensity > 0,
+               let shadow = shadowSprite(
+                   key: "alpha_\(UInt(bitPattern: ObjectIdentifier(screenshot)))",
+                   shapeSize: screenshotRect.size,
+                   layers: Self.shadowLayers(intensity: clampedShadowIntensity, backingScale: backingScale,
+                                             backgroundLightness: wallpaperLightness),
+                   drawShape: { ctx, rect in ctx.draw(screenshot, in: rect) }
+               ) {
+                cachedShadowSource = screenshot
+                drawShadow(shadow, under: screenshotRect, in: context)
+            }
             context.draw(screenshot, in: screenshotRect)
-            context.restoreGState()
         }
 
         // 5. Extract final image
@@ -403,33 +788,43 @@ class TemplateRenderer {
         let height = image.height
         let colorSpace = image.colorSpace ?? CGColorSpaceCreateDeviceRGB()
 
-        // 1. Draw into a premultiplied context so we can sample pixel colors.
+        // 1. Sample four edge pixels through a 1×1 premultiplied context.
+        //    This used to draw the WHOLE screenshot into a full-size context
+        //    just to read four pixels — a second full-image allocation + draw
+        //    on every cache miss. A 1:1 draw of a 1×1 crop goes through the
+        //    same colour conversion with no resampling, so the bytes read are
+        //    the ones the full draw produced at that pixel. (Same space and
+        //    bitmapInfo as before, so an image the old context rejected —
+        //    returning it unflattened — is rejected here too.)
         guard let sampleCtx = CGContext(
             data: nil,
-            width: width,
-            height: height,
+            width: 1,
+            height: 1,
             bitsPerComponent: 8,
-            bytesPerRow: 0,
+            bytesPerRow: 4,
             space: colorSpace,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-        ) else {
+        ), let data = sampleCtx.data else {
             return image
         }
+        sampleCtx.setBlendMode(.copy)
 
         let imageRect = CGRect(x: 0, y: 0, width: width, height: height)
-        sampleCtx.draw(image, in: imageRect)
-
-        guard let data = sampleCtx.data else { return image }
-        let bytesPerRow = sampleCtx.bytesPerRow
 
         let nativeRadius = Int(ceil(20.0 * backingScale))
         let edgeInset = nativeRadius + 2
 
+        // x, y: top-left origin (buffer row 0 = image top) — the same space
+        // CGImage.cropping(to:) uses.
         func sampleColor(x: Int, y: Int) -> (CGFloat, CGFloat, CGFloat) {
             let cx = max(0, min(x, width - 1))
             let cy = max(0, min(y, height - 1))
-            let offset = cy * bytesPerRow + cx * 4
-            let ptr = data.advanced(by: offset).assumingMemoryBound(to: UInt8.self)
+            guard let pixel = image.cropping(to: CGRect(x: cx, y: cy, width: 1, height: 1)) else {
+                return (0, 0, 0)
+            }
+            sampleCtx.clear(CGRect(x: 0, y: 0, width: 1, height: 1))
+            sampleCtx.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            let ptr = data.assumingMemoryBound(to: UInt8.self)
             let a = CGFloat(ptr[3]) / 255.0
             guard a > 0 else { return (0, 0, 0) }
             return (CGFloat(ptr[0]) / 255.0 / a,
@@ -671,31 +1066,42 @@ class TemplateRenderer {
         return ctx.makeImage()
     }
 
-    // Cache for the decoded custom wallpaper bitmap. Single entry keyed by
-    // path: a renderer draws one wallpaper at a time, and the background cache
-    // above misses whenever the canvas size changes (every padding-slider
-    // tick) — without this, each of those misses re-read and re-decoded the
-    // wallpaper file from disk.
-    private var cachedCustomImage: CGImage?
-    private var cachedCustomImagePath: String?
+    // Cache for the decoded custom wallpaper bitmap, keyed by path. The
+    // background cache above misses whenever the canvas size changes (every
+    // padding-slider tick) — without this, each of those misses re-read and
+    // re-decoded the wallpaper file from disk.
+    //
+    // SHARED by every renderer (each open image owns one): a per-renderer
+    // cache made applying a template to N open images decode the same
+    // wallpaper file N times, and flipping between two templates with image
+    // backgrounds re-decoded on every switch. CGImage is immutable and NSCache
+    // is thread-safe, so sharing across renderers and threads is safe.
+    private static let customImageCache: NSCache<NSString, CGImage> = {
+        let cache = NSCache<NSString, CGImage>()
+        cache.countLimit = 4
+        return cache
+    }()
+
+    /// The decoded wallpaper image, shared by the background draw and
+    /// `imageLuminance` (so the average costs no second decode).
+    private static func decodedCustomImage(path: String) -> CGImage? {
+        if let cached = customImageCache.object(forKey: path as NSString) {
+            return cached
+        }
+        guard let nsImage = NSImage(contentsOfFile: path),
+              let decoded = nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil)
+        else { return nil }
+        customImageCache.setObject(decoded, forKey: path as NSString)
+        return decoded
+    }
 
     private func drawCustomImage(
         path: String,
         in context: CGContext,
         rect: CGRect
     ) throws {
-        let cgImage: CGImage
-        if path == cachedCustomImagePath, let cached = cachedCustomImage {
-            cgImage = cached
-        } else {
-            guard let nsImage = NSImage(contentsOfFile: path),
-                  let decoded = nsImage.cgImage(forProposedRect: nil, context: nil, hints: nil)
-            else {
-                throw TemplateRenderError.cannotLoadCustomImage(path: path)
-            }
-            cachedCustomImage = decoded
-            cachedCustomImagePath = path
-            cgImage = decoded
+        guard let cgImage = Self.decodedCustomImage(path: path) else {
+            throw TemplateRenderError.cannotLoadCustomImage(path: path)
         }
 
         // Aspect-fill: scale the image so it covers the entire rect,

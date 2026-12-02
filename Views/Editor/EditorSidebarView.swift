@@ -556,8 +556,8 @@ struct EditorSidebarView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             sectionLabel("Shadow")
                             HStack(spacing: 8) {
-                                Slider(value: $shadowIntensity, in: 0...1)
-                                Text("\(shadowBlurPixels)px")
+                                Slider(value: $shadowIntensity, in: 0...TemplateRenderer.ShadowStyle.maxIntensity)
+                                Text("\(shadowPercent)%")
                                     .font(.system(size: 11, design: .monospaced))
                                     .frame(width: 40, alignment: .trailing)
                                     .foregroundStyle(.secondary)
@@ -1788,8 +1788,8 @@ struct EditorSidebarView: View {
         )
     }
 
-    private var shadowBlurPixels: Int {
-        Int((shadowIntensity * 60).rounded())
+    private var shadowPercent: Int {
+        Int((shadowIntensity * 100).rounded())
     }
 
     private var strokeWidthBinding: Binding<Double> {

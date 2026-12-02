@@ -157,10 +157,15 @@ struct TemplatePreviewView: View {
                 in: layout.canvasSize,
                 radius: windowCornerRadius
             )
-            let clampedShadowIntensity = CGFloat(max(0, min(1, shadowIntensity)))
-            let shadowOpacity = 0.5 * clampedShadowIntensity
-            let shadowRadius = 60 * clampedShadowIntensity
-            let shadowYOffset = 28 * clampedShadowIntensity
+            let shadowStyle = TemplateRenderer.ShadowStyle.self
+            let shadowLevel = shadowStyle.clamped(shadowIntensity)
+            let shadowGeometry = shadowStyle.geometryScale(shadowLevel)
+            let shadowAdapt = shadowStyle.adaptation(
+                backgroundLightness: template.isEnabled ? TemplateRenderer.backgroundLightness(template.wallpaperSource) : nil)
+            let shadowShade = shadowStyle.shade(shadowLevel) * shadowAdapt.shade
+            let shadowColor = Color(.sRGB, red: Double(shadowStyle.red * shadowShade),
+                                    green: Double(shadowStyle.green * shadowShade),
+                                    blue: Double(shadowStyle.blue * shadowShade))
 
             HStack(spacing: 0) {
                 ZStack(alignment: .topLeading) {
@@ -170,15 +175,25 @@ struct TemplatePreviewView: View {
                         CheckerboardView()
                     }
 
-                    UnevenRoundedRectangle(cornerRadii: previewCornerRadii, style: .continuous)
-                        .fill(Color(nsColor: .windowBackgroundColor))
-                        .shadow(color: .black.opacity(shadowOpacity), radius: shadowRadius, y: shadowYOffset)
-                        .overlay {
-                            PreviewWindowMock()
-                                .clipShape(UnevenRoundedRectangle(cornerRadii: previewCornerRadii, style: .continuous))
+                    // The renderer's shadow stack, one shape per layer. Not
+                    // `.shadow` chained on one view: each later `.shadow` would
+                    // cast from the earlier shadows too. SwiftUI's `radius` is
+                    // half a CSS/CG blur radius.
+                    ZStack {
+                        ForEach(Array(shadowStyle.layers.enumerated()), id: \.offset) { _, layer in
+                            UnevenRoundedRectangle(cornerRadii: previewCornerRadii, style: .continuous)
+                                .fill(Color(nsColor: .windowBackgroundColor))
+                                .shadow(color: shadowColor.opacity(Double(shadowStyle.opacity(layer.opacity, intensity: shadowLevel, boost: shadowAdapt.boost))),
+                                        radius: layer.blur * shadowGeometry / 2,
+                                        y: layer.offsetY * shadowGeometry)
                         }
-                        .frame(width: layout.screenshotFrame.width, height: layout.screenshotFrame.height)
-                        .offset(x: layout.screenshotFrame.minX, y: layout.screenshotFrame.minY)
+                    }
+                    .overlay {
+                        PreviewWindowMock()
+                            .clipShape(UnevenRoundedRectangle(cornerRadii: previewCornerRadii, style: .continuous))
+                    }
+                    .frame(width: layout.screenshotFrame.width, height: layout.screenshotFrame.height)
+                    .offset(x: layout.screenshotFrame.minX, y: layout.screenshotFrame.minY)
 
                     watermarkPreview(in: layout)
                 }

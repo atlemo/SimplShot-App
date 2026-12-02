@@ -18,6 +18,13 @@ struct WhatsNewEntry {
 let maxWhatsNewEntries = 4
 
 let whatsNewEntries: [WhatsNewEntry] = [
+    WhatsNewEntry(version: "1.8.3", items: [
+        "New: Better shadows — the shadow under a screenshot is now a soft two-layer shadow that adapts to the background, and the Shadow slider goes further, so it still shows on dark backgrounds.",
+        "Fixed: applying a template to several open images no longer freezes the editor while they render.",
+        "Fixed: choosing None for the template in one window no longer clears the Templates menu in your other windows.",
+        "Fixed: if the image behind a template’s background is missing, SimplShot now shows a gray background and tells you, instead of failing to apply the template.",
+        "Fixed: applying a template to a PDF page shifted its annotations.",
+    ]),
     WhatsNewEntry(version: "1.8.2", items: [
         "New: Magnifier — draw a circle over any part of a screenshot to enlarge it under a glass lens. Click the tool again to set the zoom (2× by default), then move or resize the lens like any other shape.",
     ]),
@@ -33,20 +40,6 @@ let whatsNewEntries: [WhatsNewEntry] = [
         "Fixed: copying or saving with the crop tool still open ignored the crop. Save & Copy, Save, Save As and Print now apply it first, and the button reads Save & Copy while you crop. Thanks to Matt Ormianek (@MattOrmianek on GitHub) for the report.",
         "New: Highlight — sweep the tool across text to mark it like a real highlighter pen. It snaps to whole words and lines on PDFs and screenshots alike, the text underneath stays crisp, and darker colours turn the text white so it stays readable.",
         "Solid Colors has a new palette of 18 shades, arranged in ramps from dark to light. Templates that used a retired colour switch to the closest new one.",
-    ]),
-    WhatsNewEntry(version: "1.7.7", items: [
-        "New: Build your own gradients — the + in the Gradients list now opens a gradient editor instead of a file picker. Pick linear or radial, set the angle, and add as many colour stops as you like; your gradients then sit alongside the built-in ones.",
-        "New: Grain for your gradients — a Noise slider in the gradient editor lays a fine film grain over the whole gradient, which also smooths the faint banding wide gradients can show.",
-        "New: Emoji stickers — the Sticker tool stamps emoji onto a screenshot. Pick one from the Tools list, click anywhere to place it, then drag to move or drag a corner to resize.",
-        "New: Drag pages between windows — drag a thumbnail out of one editor window and drop it into another to copy the page, or hold ⌥ while dropping to move it instead.",
-        "Your own background images now have their own Custom Backgrounds category, next to Gradients and Solid Colors. Everything you had already added is still there.",
-        "New: Save a PDF page as an image — Save As now offers PNG, JPEG, HEIC and the rest alongside PDF. PDF writes the whole document; an image format writes the current page at the resolution of the bitmap inside it, so a 300 DPI scan exports at 300 DPI.",
-        "New: Save open images as one PDF — pick PDF in Save As and every open image becomes a page.",
-        "Fixed: annotated PDFs lost their table of contents when saved. A change in macOS 27 was behind it, so released versions were affected too; contents entries now survive.",
-        "Fixed: the Templates menu named a template even when no background was applied. It now reads None, and choosing None removes the background and watermark while keeping padding and corners.",
-        "Fixed: text ran out the side of a bubble while editing if you had set its width by hand. The editor now wraps exactly as the finished bubble does.",
-        "Fixed: pixelated areas flickered while dragging the Padding slider, and could keep showing the previous background after a change.",
-        "Fixed: the Noise slider in Edit mode washed pictures out instead of graining them. Grain is now blended in properly, leaving tones and colours alone and falling strongest through the midtones.",
     ]),
 ]
 

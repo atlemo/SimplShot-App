@@ -17017,6 +17017,244 @@
           }
         }
       }
+    },
+    "Background image not found" : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hintergrundbild nicht gefunden"
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Image d’arrière-plan introuvable"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "背景画像が見つかりません"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Фоновое изображение не найдено"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "找不到背景图片"
+          }
+        }
+      }
+    },
+    "The image for this background is missing or can't be read, so a plain gray background is shown instead. Choose another background." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Das Bild für diesen Hintergrund fehlt oder kann nicht gelesen werden. Stattdessen wird ein einfacher grauer Hintergrund angezeigt. Wähle einen anderen Hintergrund."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L’image de cet arrière-plan est introuvable ou illisible ; un arrière-plan gris uni est affiché à la place. Choisissez un autre arrière-plan."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "この背景の画像が見つからないか、読み込めません。代わりに無地のグレーの背景を表示しています。別の背景を選択してください。"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Изображение для этого фона отсутствует или не читается, поэтому вместо него показан простой серый фон. Выберите другой фон."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此背景的图片已丢失或无法读取，因此改为显示纯灰色背景。请选择其他背景。"
+          }
+        }
+      }
+    },
+    "New: Better shadows — the shadow under a screenshot is now a soft two-layer shadow that adapts to the background, and the Shadow slider goes further, so it still shows on dark backgrounds." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neu: Bessere Schatten — der Schatten unter einem Screenshot besteht jetzt aus zwei weichen Ebenen und passt sich dem Hintergrund an. Der Schatten-Regler reicht weiter, sodass der Schatten auch auf dunklen Hintergründen sichtbar bleibt."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nouveau : de meilleures ombres — l’ombre sous une capture est désormais composée de deux couches douces et s’adapte à l’arrière-plan ; le curseur Ombre va plus loin, pour que l’ombre reste visible sur les arrière-plans sombres."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新機能：影を改善 — スクリーンショットの下の影が、背景に合わせて調整される柔らかな2層の影になりました。「シャドウ」スライダーの範囲も広がり、暗い背景でも影がはっきり見えます。"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Новое: улучшенные тени — тень под скриншотом теперь состоит из двух мягких слоёв и подстраивается под фон, а ползунок «Тень» стал мощнее, поэтому тень видна и на тёмном фоне."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新增：更好的阴影——截图下方的阴影现在由两层柔和的阴影组成，并会随背景自动调整；“阴影”滑块的范围也更大，在深色背景上同样清晰可见。"
+          }
+        }
+      }
+    },
+    "Fixed: applying a template to several open images no longer freezes the editor while they render." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Behoben: Wenn eine Vorlage auf mehrere geöffnete Bilder angewendet wird, friert der Editor beim Rendern nicht mehr ein."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Corrigé : appliquer un modèle à plusieurs images ouvertes ne fige plus l’éditeur pendant leur rendu."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修正：複数の画像を開いた状態でテンプレートを適用すると、レンダリング中にエディタが固まることがなくなりました。"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Исправлено: при применении шаблона к нескольким открытым изображениям редактор больше не зависает на время отрисовки."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修复：对多张已打开的图片应用模板时，编辑器不再在渲染期间卡住。"
+          }
+        }
+      }
+    },
+    "Fixed: choosing None for the template in one window no longer clears the Templates menu in your other windows." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Behoben: Wenn du in einem Fenster „Keine“ als Vorlage wählst, wird das Menü „Vorlagen“ in deinen anderen Fenstern nicht mehr zurückgesetzt."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Corrigé : choisir « Aucun » comme modèle dans une fenêtre ne réinitialise plus le menu Modèles de vos autres fenêtres."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修正：1つのウインドウでテンプレートに「なし」を選んでも、他のウインドウの「テンプレート」メニューがリセットされなくなりました。"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Исправлено: выбор «Нет» в качестве шаблона в одном окне больше не сбрасывает меню «Шаблоны» в других окнах."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修复：在一个窗口中将模板选为“无”，不再清除其他窗口中的“模板”菜单。"
+          }
+        }
+      }
+    },
+    "Fixed: if the image behind a template’s background is missing, SimplShot now shows a gray background and tells you, instead of failing to apply the template." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Behoben: Fehlt das Bild hinter dem Hintergrund einer Vorlage, zeigt SimplShot jetzt einen grauen Hintergrund an und weist dich darauf hin, anstatt die Vorlage nicht anzuwenden."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Corrigé : si l’image de l’arrière-plan d’un modèle est introuvable, SimplShot affiche désormais un arrière-plan gris et vous le signale, au lieu de ne pas appliquer le modèle."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修正：テンプレートの背景に使う画像が見つからない場合、テンプレートが適用されない代わりに、グレーの背景を表示してお知らせするようになりました。"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Исправлено: если изображение для фона шаблона отсутствует, SimplShot теперь показывает серый фон и сообщает об этом, а не отказывается применять шаблон."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修复：如果模板背景所用的图片丢失，SimplShot 现在会显示灰色背景并提示你，而不是无法应用模板。"
+          }
+        }
+      }
+    },
+    "Fixed: applying a template to a PDF page shifted its annotations." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Behoben: Beim Anwenden einer Vorlage auf eine PDF-Seite verschoben sich deren Anmerkungen."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Corrigé : appliquer un modèle à une page PDF décalait ses annotations."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修正：PDFページにテンプレートを適用すると、注釈の位置がずれていました。"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Исправлено: при применении шаблона к странице PDF её аннотации смещались."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "修复：对 PDF 页面应用模板时，其批注会发生偏移。"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
