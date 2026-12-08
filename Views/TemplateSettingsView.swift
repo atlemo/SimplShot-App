@@ -20,8 +20,6 @@ struct TemplateSettingsView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            Divider().padding(.horizontal)
-
             settingsRow("Template:") {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 8) {

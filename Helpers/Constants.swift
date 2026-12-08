@@ -51,6 +51,7 @@ enum Constants {
         static let editorShowProSidebar = "editorShowProSidebar"
         /// Stored default mode when opening images: "annotate" | "edit" | "view" | "lastUsed".
         static let defaultEditorModeOnOpen = "defaultEditorModeOnOpen"
+        static let editorCopyBehavior = "editorCopyBehavior"
         /// Records the user's most recently active mode for the "Last Used" setting.
         static let lastUsedEditorMode = "lastUsedEditorMode"
         static let hasShownPermissionOnboarding = "hasShownPermissionOnboarding"

@@ -12,8 +12,6 @@ struct GeneralSettingsView: View {
     @State private var isDefaultForAllTypes = false
     @State private var isSettingDefaultApp = false
 
-    private let labelWidth: CGFloat = 140
-
     var body: some View {
         VStack(spacing: 0) {
             // --- UI language ---
@@ -55,55 +53,6 @@ struct GeneralSettingsView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .padding(.leading, 20)
-                }
-            }
-
-            // --- Open Editor After Capture ---
-            settingsRow("After capture:") {
-                VStack(alignment: .leading, spacing: 2) {
-                    Toggle("Open Editor automatically", isOn: $appSettings.openEditorAfterCapture)
-                        .toggleStyle(.checkbox)
-#if !APPSTORE
-                    Text("Only applies to single image captures")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.leading, 20)
-#endif
-                }
-            }
-
-            // --- Screenshot Save Location ---
-            settingsRow("Screenshot location:") {
-                PathControlPicker(url: $appSettings.screenshotSaveURL)
-                    .frame(maxWidth: 260, minHeight: 24, alignment: .leading)
-            }
-
-            // --- Screenshot Format ---
-            settingsRow("Screenshot format:") {
-                Picker("", selection: $appSettings.screenshotFormat) {
-                    ForEach(ScreenshotFormat.allCases, id: \.self) { format in
-                        Text(format.displayName).tag(format)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(width: 210)
-            }
-
-            // --- Default mode when opening images ---
-            settingsRow("Open images in:") {
-                VStack(alignment: .leading, spacing: 5) {
-                    Picker("", selection: $appSettings.defaultEditorModeOnOpen) {
-                        ForEach(DefaultEditorModeSetting.allCases) { mode in
-                            Text(mode.displayName).tag(mode)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.menu)
-                    .fixedSize()  // size to content so the chevron sits next to the label, not the row edge
-                    Text("Applies when opening files from Finder or other apps")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                 }
             }
 
@@ -151,7 +100,6 @@ struct GeneralSettingsView: View {
                     )
                 }
             }
-
         }
         .padding(.vertical, 12)
         .padding(.horizontal, 8)
@@ -161,22 +109,6 @@ struct GeneralSettingsView: View {
         .onReceive(Timer.publish(every: 2, on: .main, in: .common).autoconnect()) { _ in
             refreshPermissions()
         }
-    }
-
-    // MARK: - Reusable row layout
-
-    private func settingsRow<Content: View>(_ label: LocalizedStringKey, @ViewBuilder content: () -> Content) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(label)
-                .multilineTextAlignment(.trailing)
-                .frame(width: labelWidth, alignment: .trailing)
-                .foregroundStyle(.secondary)
-
-            content()
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.vertical, 12)
-        .padding(.horizontal, 12)
     }
 
     // MARK: - Permission row
@@ -264,6 +196,106 @@ struct GeneralSettingsView: View {
         alert.addButton(withTitle: String(localized: "OK"))
         alert.runModal()
     }
+}
+
+// MARK: - Capture & Edit tab
+
+/// Capturing and what happens to the picture afterwards. Lives in this file
+/// because the app targets use explicit file lists.
+struct CaptureEditSettingsView: View {
+    @Bindable var appSettings: AppSettings
+
+    var body: some View {
+        VStack(spacing: 0) {
+            // --- Open Editor After Capture ---
+            settingsRow("After capture:") {
+                VStack(alignment: .leading, spacing: 2) {
+                    Toggle("Open Editor automatically", isOn: $appSettings.openEditorAfterCapture)
+                        .toggleStyle(.checkbox)
+#if !APPSTORE
+                    Text("Only applies to single image captures")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .padding(.leading, 20)
+#endif
+                }
+            }
+
+            // --- Screenshot Save Location ---
+            settingsRow("Screenshot location:") {
+                PathControlPicker(url: $appSettings.screenshotSaveURL)
+                    .frame(maxWidth: 260, minHeight: 24, alignment: .leading)
+            }
+
+            // --- Screenshot Format ---
+            settingsRow("Screenshot format:") {
+                Picker("", selection: $appSettings.screenshotFormat) {
+                    ForEach(ScreenshotFormat.allCases, id: \.self) { format in
+                        Text(format.displayName).tag(format)
+                    }
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                // A fixed width narrower than the segments (four with WebP)
+                // centres the overflow, pushing it left of the key line.
+                .fixedSize()
+            }
+
+            // --- Default mode when opening images ---
+            settingsRow("Open images in:") {
+                VStack(alignment: .leading, spacing: 5) {
+                    Picker("", selection: $appSettings.defaultEditorModeOnOpen) {
+                        ForEach(DefaultEditorModeSetting.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .fixedSize()  // size to content so the chevron sits next to the label, not the row edge
+                    Text("Applies when opening files from Finder or other apps")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            // --- What the editor's Copy button does ---
+            settingsRow("Copy button:") {
+                VStack(alignment: .leading, spacing: 5) {
+                    Picker("", selection: $appSettings.editorCopyBehavior) {
+                        ForEach(EditorCopyBehavior.allCases) { behavior in
+                            Text(behavior.displayName).tag(behavior)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .fixedSize()
+                    Text("Copy & Keep Open does not save the file. Press ⌘S to save and close.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .padding(.vertical, 12)
+        .padding(.horizontal, 8)
+    }
+}
+
+// MARK: - Reusable row layout
+
+@MainActor
+private func settingsRow<Content: View>(_ label: LocalizedStringKey, @ViewBuilder content: () -> Content) -> some View {
+    HStack(alignment: .firstTextBaseline, spacing: 10) {
+        Text(label)
+            .multilineTextAlignment(.trailing)
+            .frame(width: 140, alignment: .trailing)
+            .foregroundStyle(.secondary)
+
+        content()
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .padding(.vertical, 12)
+    .padding(.horizontal, 12)
 }
 
 // MARK: - Default app registration

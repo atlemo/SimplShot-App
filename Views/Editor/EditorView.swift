@@ -230,6 +230,8 @@ struct EditorView: View {
     @State private var screenshotAlignment: CanvasAlignment = .middleCenter
     @State private var watermarkSettings: WatermarkSettings = WatermarkSettings()
     @FocusState private var isCopyButtonFocused: Bool
+    /// Counts "Copy & Keep Open" copies still showing their "Copied" label.
+    @State private var copiedFeedbackCount = 0
 
     init(
         imageURL: URL,
@@ -789,9 +791,37 @@ struct EditorView: View {
 
     // MARK: - Toolbar Trailing Action
 
+    /// The copy-behaviour setting only covers the cases where the trailing
+    /// button would read "Copy" / "Save & Copy" — "Done" and "Save All" behave
+    /// as always.
+    private var copyBehaviorApplies: Bool {
+        sessions.count <= 1 && !(isPDFSession && !pdfDocumentHasEdits)
+    }
+
+    /// True when the trailing button only copies.
+    private var copyKeepsEditorOpen: Bool {
+        copyBehaviorApplies && appSettings?.editorCopyBehavior == .keepOpen
+    }
+
+    /// The trailing button and the customizable Copy shortcut.
+    private func performPrimaryAction() {
+        guard copyKeepsEditorOpen else {
+            saveOverwrite()
+            return
+        }
+        guard copyToClipboardSilent() else { return }
+        copiedFeedbackCount += 1
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            copiedFeedbackCount -= 1
+        }
+    }
+
     /// Trailing save/done/copy button label (depends on session count, PDF edit
     /// state, and whether anything's been edited).
     private var saveActionLabel: String {
+        if copyKeepsEditorOpen {
+            return copiedFeedbackCount > 0 ? String(localized: "Copied") : String(localized: "Copy & Keep Open")
+        }
         let isMulti = sessions.count > 1
         let isPDFDone = isPDFSession && !pdfDocumentHasEdits
         let hasEdits = anySessionHasEdits
@@ -803,6 +833,7 @@ struct EditorView: View {
     }
 
     private var saveActionHelp: String {
+        if copyKeepsEditorOpen { return String(localized: "Copy the image to your clipboard and keep editing") }
         let isMulti = sessions.count > 1
         let isPDFDone = isPDFSession && !pdfDocumentHasEdits
         let hasEdits = anySessionHasEdits
@@ -954,14 +985,14 @@ struct EditorView: View {
                 // Trailing — Save / Copy (primary)
                 Group {
                     if #available(macOS 26, *), topBarUseGlass {
-                        Button(action: saveOverwrite) {
+                        Button(action: performPrimaryAction) {
                             Text(saveActionLabel)
                                 .padding(.horizontal, 6)
                         }
                         .buttonStyle(.glassProminent)
                         .focused($isCopyButtonFocused)
                     } else {
-                        Button(action: saveOverwrite) {
+                        Button(action: performPrimaryAction) {
                             Text(saveActionLabel)
                                 .padding(.horizontal, 6)
                         }
@@ -972,7 +1003,31 @@ struct EditorView: View {
                 .controlSize(.large)
                 .buttonBorderShape(.capsule)
                 .help(saveActionHelp)
-                .keyboardShortcut("s", modifiers: .command)
+                // Same choice as Settings › Capture & Edit, only where it has an effect.
+                .contextMenu {
+                    if copyBehaviorApplies, let appSettings {
+                        Picker("Copy button:", selection: Binding(
+                            get: { appSettings.editorCopyBehavior },
+                            set: { appSettings.editorCopyBehavior = $0 }
+                        )) {
+                            ForEach(EditorCopyBehavior.allCases) { behavior in
+                                Text(behavior.displayName).tag(behavior)
+                            }
+                        }
+                        .pickerStyle(.inline)
+                        .labelsHidden()
+                    }
+                }
+                .keyboardShortcut(copyKeepsEditorOpen ? nil : KeyboardShortcut("s", modifiers: .command))
+                // ⌘S must still save when the button itself only copies.
+                .background {
+                    if copyKeepsEditorOpen {
+                        Button(action: saveOverwrite) { EmptyView() }
+                            .keyboardShortcut("s", modifiers: .command)
+                            .opacity(0)
+                            .accessibilityHidden(true)
+                    }
+                }
                 .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .defaultFocus($isCopyButtonFocused, true)
@@ -2929,7 +2984,7 @@ struct EditorView: View {
                let recorded = KeyboardShortcuts.getShortcut(for: .copyToClipboard),
                KeyboardShortcuts.Shortcut(event: event) == recorded,
                !pdfTextSelectionActive() {
-                saveOverwrite()
+                performPrimaryAction()
                 return nil
             }
 
@@ -3049,55 +3104,78 @@ struct EditorView: View {
             return event
         }
 
-        // ⌘/⌃ + scroll wheel (or two-finger scroll) zooms about the cursor,
-        // through the same anchored step as a trackpad pinch.
+        // A mouse wheel, or ⌘/⌃ + any scroll, zooms about the cursor through
+        // the same anchored step as a trackpad pinch. Unmodified trackpad /
+        // Magic Mouse scrolls (precise deltas) keep panning, ⇧-wheel keeps
+        // scrolling sideways, and PDFs keep the plain wheel for scrolling and
+        // page flips.
         guard scrollZoomMonitor == nil else { return }
         scrollZoomMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
-            guard !event.modifierFlags.intersection([.command, .control]).isEmpty,
+            let modified = !event.modifierFlags.intersection([.command, .control]).isEmpty
+            let plainWheel = !modified && !event.hasPreciseScrollingDeltas
+                && !event.modifierFlags.contains(.shift) && !isPDFSession
+            guard modified || plainWheel,
                   let win = hostingWindow, event.window === win,
                   let scrollView = canvasScrollView(at: event.locationInWindow),
                   scrollView.bounds.contains(scrollView.convert(event.locationInWindow, from: nil))
             else { return event }
-            let dy = event.scrollingDeltaY
+            // The plain wheel must be on the canvas itself, not on something
+            // drawn over it that wants the scroll.
+            if plainWheel {
+                guard let content = win.contentView, let frameView = content.superview,
+                      let hit = content.hitTest(frameView.convert(event.locationInWindow, from: nil)),
+                      hit.isDescendant(of: scrollView)
+                else { return event }
+            }
+            var dy = event.scrollingDeltaY
+            // A tilt or thumb wheel still scrolls sideways.
+            if plainWheel, dy == 0 || abs(dy) < abs(event.scrollingDeltaX) { return event }
             guard dy != 0 else { return nil }
-            // A wheel notch reports ~1 unit; a trackpad reports many small ones.
+            // A slow wheel notch can report a fraction of a line; count it as
+            // a whole one. A trackpad reports many small precise units.
+            if !event.hasPreciseScrollingDeltas { dy = dy < 0 ? min(dy, -1) : max(dy, 1) }
             let perUnit: CGFloat = event.hasPreciseScrollingDeltas ? 0.01 : 0.08
             applyZoomInput(locationInWindow: event.locationInWindow,
                            magnification: min(max(dy * perUnit, -0.5), 0.5))
             return nil
         }
 
+        // Middle-button drag pans whenever the canvas is bigger than its view.
         guard middleMouseMonitor == nil else { return }
         middleMouseMonitor = NSEvent.addLocalMonitorForEvents(
             matching: [.otherMouseDown, .otherMouseDragged, .otherMouseUp]
         ) { event in
             guard event.buttonNumber == 2,
-                  let win = hostingWindow, event.window === win,
-                  zoomLevel > 1.0,
-                  let scrollView = nsScrollView
+                  let win = hostingWindow, event.window === win
             else { return event }
 
             switch event.type {
             case .otherMouseDown:
+                guard let scrollView = canvasScrollView(at: event.locationInWindow),
+                      scrollView.bounds.contains(scrollView.convert(event.locationInWindow, from: nil)),
+                      let document = scrollView.documentView,
+                      document.frame.width > scrollView.contentView.bounds.width + 1
+                        || document.frame.height > scrollView.contentView.bounds.height + 1
+                else { return event }
                 middleMouseDragOrigin = event.locationInWindow
                 middleMouseScrollOrigin = scrollView.contentView.bounds.origin
                 NSCursor.closedHand.push()
                 return nil
             case .otherMouseDragged:
                 guard let dragOrigin = middleMouseDragOrigin,
-                      let scrollOrigin = middleMouseScrollOrigin else { return event }
-                let delta = NSPoint(
-                    x: event.locationInWindow.x - dragOrigin.x,
-                    y: event.locationInWindow.y - dragOrigin.y
+                      let scrollOrigin = middleMouseScrollOrigin,
+                      let scrollView = nsScrollView else { return event }
+                let clipView = scrollView.contentView
+                var proposed = clipView.bounds
+                proposed.origin = NSPoint(
+                    x: scrollOrigin.x - (event.locationInWindow.x - dragOrigin.x),
+                    y: scrollOrigin.y + (event.locationInWindow.y - dragOrigin.y)
                 )
-                let newOrigin = NSPoint(
-                    x: scrollOrigin.x - delta.x,
-                    y: scrollOrigin.y + delta.y
-                )
-                scrollView.contentView.scroll(to: newOrigin)
-                scrollView.reflectScrolledClipView(scrollView.contentView)
+                clipView.scroll(to: clipView.constrainBoundsRect(proposed).origin)
+                scrollView.reflectScrolledClipView(clipView)
                 return nil
             case .otherMouseUp:
+                guard middleMouseDragOrigin != nil else { return event }
                 middleMouseDragOrigin = nil
                 middleMouseScrollOrigin = nil
                 NSCursor.pop()
@@ -3142,9 +3220,11 @@ struct EditorView: View {
             while let v = view {
                 // Only a scroll view that is most of the window wide is the
                 // canvas — the page strip is one too, and pinching over it
-                // must not re-anchor against it.
+                // must not re-anchor against it. The sidebar can pass that
+                // test in a narrow window, but never reaches past its width.
                 if let scrollView = v as? NSScrollView,
-                   scrollView.frame.width > content.bounds.width * 0.4 {
+                   scrollView.frame.width > content.bounds.width * 0.4,
+                   scrollView.convert(scrollView.bounds, to: nil).maxX > sidebarWidth + 1 {
                     if nsScrollView !== scrollView { nsScrollView = scrollView }
                     return scrollView
                 }
@@ -5031,7 +5111,9 @@ struct EditorView: View {
     }
 
     /// Copies the current image to the clipboard without dismissing the editor.
-    private func copyToClipboardSilent() {
+    /// Returns false when there was nothing to copy.
+    @discardableResult
+    private func copyToClipboardSilent() -> Bool {
         commitPendingCrop()
         flushPendingDisplayRender()
         let renderer = AnnotationRenderer()
@@ -5042,7 +5124,7 @@ struct EditorView: View {
             annotations: annotations,
             watermark: watermarkSettings,
             renderer: renderer
-        ) else { return }
+        ) else { return false }
 
         let bitmapRep = NSBitmapImageRep(cgImage: outputImage)
         let size = NSSize(width: outputImage.width, height: outputImage.height)
@@ -5068,9 +5150,9 @@ struct EditorView: View {
                 item.setData(tiffData, forType: .tiff)
             }
             item.setData(pngData, forType: .png)
-            NSPasteboard.general.writeObjects([item])
+            return NSPasteboard.general.writeObjects([item])
         } else {
-            NSPasteboard.general.writeObjects([finalImage])
+            return NSPasteboard.general.writeObjects([finalImage])
         }
     }
 

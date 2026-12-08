@@ -3,20 +3,16 @@ import SwiftUI
 struct SettingsView: View {
     let appSettings: AppSettings
 
-    /// Sized for the tallest tab (General). The non-App-Store build is taller
-    /// because it shows an extra caption and the Accessibility permission row.
+    /// Sized for the tallest tab (Shortcuts). The non-App-Store build is taller
+    /// because it has two more shortcut rows.
     ///
-    /// Includes headroom for localization: the caption under a row wraps to a
-    /// second line in languages whose text runs longer than English (Russian
-    /// especially), so the pane needs slack beyond what the English layout uses.
-    ///
-    /// The "Default app" row costs ~90pt: a button plus the pane's longest
-    /// caption, which wraps to two lines in English and three in Russian.
+    /// Includes headroom for localization: captions wrap to extra lines in
+    /// languages whose text runs longer than English (Russian especially).
     private var settingsHeight: CGFloat {
 #if APPSTORE
-        580
+        500
 #else
-        600
+        580
 #endif
     }
 
@@ -24,6 +20,8 @@ struct SettingsView: View {
         TabView {
             GeneralSettingsView(appSettings: appSettings)
                 .tabItem { Label("General", systemImage: "gear") }
+            CaptureEditSettingsView(appSettings: appSettings)
+                .tabItem { Label("Capture & Edit", systemImage: "camera.viewfinder") }
 #if !APPSTORE
             PresetsSettingsView(appSettings: appSettings)
                 .tabItem { Label("Sizes", systemImage: "ruler") }

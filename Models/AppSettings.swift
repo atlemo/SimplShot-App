@@ -11,6 +11,23 @@ extension Notification.Name {
     static let menuBarIconVisibilityChanged = Notification.Name("SimplShotMenuBarIconVisibilityChanged")
 }
 
+/// What the editor's Copy button (and its shortcut) does with a single image.
+enum EditorCopyBehavior: String, CaseIterable, Identifiable {
+    /// Save any edits, copy, and close the editor.
+    case closeEditor
+    /// Copy only: nothing is written to disk and the editor stays open.
+    case keepOpen
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .closeEditor: return String(localized: "Copy / Save & Copy")
+        case .keepOpen:    return String(localized: "Copy & Keep Open")
+        }
+    }
+}
+
 enum ScreenshotFormat: String, Codable, CaseIterable {
     case png
     case jpeg
@@ -186,6 +203,10 @@ class AppSettings {
         }
     }
 
+    var editorCopyBehavior: EditorCopyBehavior {
+        didSet { UserDefaults.standard.set(editorCopyBehavior.rawValue, forKey: Constants.UserDefaultsKeys.editorCopyBehavior) }
+    }
+
     var editorUseTemplateBackground: Bool {
         didSet { UserDefaults.standard.set(editorUseTemplateBackground, forKey: Constants.UserDefaultsKeys.editorUseTemplateBackground) }
     }
@@ -276,6 +297,9 @@ class AppSettings {
 
         // Menu-bar icon visibility (defaults to visible)
         self.hideMenuBarIcon = UserDefaults.standard.bool(forKey: Constants.UserDefaultsKeys.hideMenuBarIcon)
+
+        self.editorCopyBehavior = UserDefaults.standard.string(forKey: Constants.UserDefaultsKeys.editorCopyBehavior)
+            .flatMap(EditorCopyBehavior.init(rawValue:)) ?? .closeEditor
 
         // Load template background preference (defaults to false)
         self.editorUseTemplateBackground = UserDefaults.standard.bool(forKey: Constants.UserDefaultsKeys.editorUseTemplateBackground)
