@@ -18,6 +18,11 @@ struct WhatsNewEntry {
 let maxWhatsNewEntries = 4
 
 let whatsNewEntries: [WhatsNewEntry] = [
+    WhatsNewEntry(version: "1.8.4", items: [
+        "New: Copy & Keep Open — copy your annotated screenshot and carry on editing. Turn it on in Settings › Capture & Edit, or right-click the Copy button. The file isn’t saved until you press ⌘S. Thanks to Boring545 on GitHub for the suggestion.",
+        "New: Scroll the mouse wheel over an image to zoom, and drag with the middle button to move around. A trackpad still pans with two fingers and zooms with a pinch.",
+        "Settings has a new Capture & Edit tab, so the General tab is easier to take in.",
+    ]),
     WhatsNewEntry(version: "1.8.3", items: [
         "New: Better shadows — the shadow under a screenshot is now a soft two-layer shadow that adapts to the background, and the Shadow slider goes further, so it still shows on dark backgrounds.",
         "Fixed: applying a template to several open images no longer freezes the editor while they render.",
@@ -35,11 +40,6 @@ let whatsNewEntries: [WhatsNewEntry] = [
         "New: Choose a font for your text — Sans-serif, Serif, Handwritten, or any font installed on your Mac.",
         "Fixed: the text cursor sometimes didn’t appear after placing a text bubble. It now shows up every time, and Esc or ⌘Return finishes editing. Thanks to Matt Ormianek (@MattOrmianek on GitHub) for the report.",
         "Settings › Shortcuts now explains that a shortcut needs ⌘, ⌥ or ⌃ — the recorder ignores a bare key or Shift plus a key.",
-    ]),
-    WhatsNewEntry(version: "1.7.8", items: [
-        "Fixed: copying or saving with the crop tool still open ignored the crop. Save & Copy, Save, Save As and Print now apply it first, and the button reads Save & Copy while you crop. Thanks to Matt Ormianek (@MattOrmianek on GitHub) for the report.",
-        "New: Highlight — sweep the tool across text to mark it like a real highlighter pen. It snaps to whole words and lines on PDFs and screenshots alike, the text underneath stays crisp, and darker colours turn the text white so it stays readable.",
-        "Solid Colors has a new palette of 18 shades, arranged in ramps from dark to light. Templates that used a retired colour switch to the closest new one.",
     ]),
 ]
 

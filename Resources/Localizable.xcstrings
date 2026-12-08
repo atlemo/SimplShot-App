@@ -7070,40 +7070,6 @@
         }
       }
     },
-    "Fixed: copying or saving with the crop tool still open ignored the crop. Save & Copy, Save, Save As and Print now apply it first, and the button reads Save & Copy while you crop. Thanks to Matt Ormianek (@MattOrmianek on GitHub) for the report." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Behoben: Wer bei geöffnetem Werkzeug „Zuschneiden“ kopierte oder sicherte, bekam das Bild ohne Zuschnitt. „Sichern und kopieren“, „Sichern“, „Sichern unter“ und „Drucken“ wenden ihn jetzt zuerst an, und während des Zuschneidens heißt die Taste „Sichern und kopieren“. Danke an Matt Ormianek (@MattOrmianek auf GitHub) für den Hinweis."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Corrigé : copier ou enregistrer avec l’outil Rogner encore ouvert ignorait le rognage. Enregistrer et copier, Enregistrer, Enregistrer sous et Imprimer l’appliquent désormais d’abord, et le bouton affiche Enregistrer et copier pendant le rognage. Merci à Matt Ormianek (@MattOrmianek sur GitHub) pour le signalement."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "修正：トリミングツールを開いたままコピーや保存をすると、トリミングが反映されませんでした。「保存してコピー」「保存」「別名で保存」「プリント」は先にトリミングを適用するようになり、トリミング中はボタンが「保存してコピー」と表示されます。報告してくださった Matt Ormianek さん（GitHub：@MattOrmianek）に感謝します。"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Исправлено: если копировать или сохранять, не закрыв инструмент «Кадрировать», кадрирование не применялось. «Сохранить и скопировать», «Сохранить», «Сохранить как» и «Напечатать» теперь сначала применяют его, а во время кадрирования кнопка называется «Сохранить и скопировать». Спасибо Мэтту Ормианеку (@MattOrmianek на GitHub) за сообщение."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "修复：在裁剪工具仍打开时拷贝或存储，裁剪不会生效。“存储并拷贝”“存储”“存储为”和“打印”现在会先应用裁剪，裁剪期间按钮也会显示为“存储并拷贝”。感谢 Matt Ormianek（GitHub：@MattOrmianek）的反馈。"
-          }
-        }
-      }
-    },
     "Fixed: if the image behind a template’s background is missing, SimplShot now shows a gray background and tells you, instead of failing to apply the template." : {
       "localizations" : {
         "de" : {
@@ -9868,40 +9834,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "新增：为渐变添加噪点 — 渐变编辑器中的“噪点”滑块可在整个渐变上覆盖一层细腻的胶片颗粒，同时抹平大面积渐变容易出现的轻微色带。"
-          }
-        }
-      }
-    },
-    "New: Highlight — sweep the tool across text to mark it like a real highlighter pen. It snaps to whole words and lines on PDFs and screenshots alike, the text underneath stays crisp, and darker colours turn the text white so it stays readable." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Neu: Markieren – fahre mit dem Werkzeug über Text, um ihn wie mit einem echten Textmarker hervorzuheben. Es rastet in PDFs wie in Bildschirmfotos an ganzen Wörtern und Zeilen ein, der Text darunter bleibt scharf, und bei dunkleren Farben wird der Text weiß, damit er lesbar bleibt."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nouveau : Surligner — balayez un texte avec cet outil pour le marquer comme avec un vrai surligneur. Il s’aligne sur des mots et des lignes entiers, dans les PDF comme dans les captures d’écran, le texte en dessous reste net, et les couleurs sombres passent le texte en blanc pour qu’il reste lisible."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新機能：ハイライト — テキストをなぞると本物の蛍光ペンのようにマークできます。PDF でもスクリーンショットでも単語や行単位でぴったり合わせ、下の文字はくっきりしたまま。濃い色では文字が白くなるので読みやすさも保たれます。"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Новое: инструмент «Выделение» — проведите по тексту, чтобы выделить его, как настоящим маркером. И в PDF, и на снимках экрана выделение прилипает к целым словам и строкам, текст под ним остаётся чётким, а на тёмных цветах текст становится белым, чтобы его было легко читать."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新功能：高亮 — 划过文字即可像真正的荧光笔一样标记。无论是 PDF 还是截图，它都会对齐到完整的单词和行，下方文字保持清晰；颜色较深时文字会变成白色，保证易于阅读。"
           }
         }
       }
@@ -15154,40 +15086,6 @@
         }
       }
     },
-    "Solid Colors has a new palette of 18 shades, arranged in ramps from dark to light. Templates that used a retired colour switch to the closest new one." : {
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "„Einfarbig“ hat eine neue Palette mit 18 Tönen, von dunkel nach hell geordnet. Vorlagen mit einer entfallenen Farbe wechseln zur ähnlichsten neuen."
-          }
-        },
-        "fr" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Les couleurs unies ont une nouvelle palette de 18 teintes, rangées du foncé au clair. Les modèles qui utilisaient une couleur retirée passent à la nouvelle la plus proche."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "単色に 18 色の新しいパレットが登場し、暗い色から明るい色へ並びました。廃止された色を使っていたテンプレートは、最も近い新しい色に切り替わります。"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "В разделе «Сплошные цвета» новая палитра из 18 оттенков, выстроенных от тёмных к светлым. Шаблоны с удалённым цветом переходят на ближайший новый."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "纯色背景换上了 18 种颜色的新调色板，按从深到浅排列。使用了已停用颜色的模板会自动换成最接近的新颜色。"
-          }
-        }
-      }
-    },
     "Some captures failed:\n" : {
       "localizations" : {
         "de" : {
@@ -17502,6 +17400,108 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "截屏与编辑"
+          }
+        }
+      }
+    },
+    "New: Copy & Keep Open — copy your annotated screenshot and carry on editing. Turn it on in Settings › Capture & Edit, or right-click the Copy button. The file isn’t saved until you press ⌘S. Thanks to Boring545 on GitHub for the suggestion." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neu: Kopieren und offen lassen – kopiere dein beschriftetes Bildschirmfoto und bearbeite es weiter. Aktiviere es unter Einstellungen › Aufnahme & Editor oder per Rechtsklick auf die Kopiertaste. Die Datei wird erst mit ⌘S gesichert. Danke an Boring545 auf GitHub für den Vorschlag."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nouveau : Copier sans fermer — copiez votre capture annotée et continuez à la modifier. Activez l’option dans Réglages › Capture et édition, ou par un clic droit sur le bouton Copier. Le fichier n’est enregistré qu’avec ⌘S. Merci à Boring545 sur GitHub pour la suggestion."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新機能：コピーして開いたままにする — 注釈を付けたスクリーンショットをコピーして、そのまま編集を続けられます。「設定」›「撮影と編集」、またはコピーボタンの右クリックで有効にできます。ファイルは⌘Sを押すまで保存されません。ご提案くださったGitHubのBoring545さんに感謝します。"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Новое: «Копировать и не закрывать» — скопируйте снимок с аннотациями и продолжайте редактирование. Включается в «Настройки» › «Съёмка и правка» или правым щелчком по кнопке копирования. Файл не сохраняется, пока вы не нажмёте ⌘S. Спасибо Boring545 на GitHub за идею."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新增：拷贝并保持打开——拷贝带批注的截屏后可继续编辑。可在“设置”›“截屏与编辑”中开启，或右键点按拷贝按钮。按 ⌘S 之前文件不会存储。感谢 GitHub 上的 Boring545 提出建议。"
+          }
+        }
+      }
+    },
+    "New: Scroll the mouse wheel over an image to zoom, and drag with the middle button to move around. A trackpad still pans with two fingers and zooms with a pinch." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Neu: Mit dem Mausrad über einem Bild zoomen und mit der mittleren Taste ziehen, um dich darin zu bewegen. Auf dem Trackpad verschiebst du weiterhin mit zwei Fingern und zoomst mit der Kneifgeste."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nouveau : faites défiler la molette sur une image pour zoomer, et faites glisser avec le bouton central pour vous déplacer. Sur un trackpad, deux doigts déplacent toujours l’image et le pincement zoome."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新機能：画像の上でマウスホイールを回すと拡大・縮小し、中ボタンでドラッグすると表示位置を移動できます。トラックパッドは引き続き2本指で移動、ピンチで拡大・縮小します。"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Новое: прокручивайте колесо мыши над изображением, чтобы менять масштаб, и перетаскивайте средней кнопкой, чтобы перемещаться. На трекпаде по-прежнему можно перемещаться двумя пальцами и масштабировать щипком."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新增：在图像上滚动鼠标滚轮即可缩放，按住中键拖移可移动画面。触控板仍可用双指移动、捏合缩放。"
+          }
+        }
+      }
+    },
+    "Settings has a new Capture & Edit tab, so the General tab is easier to take in." : {
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Die Einstellungen haben einen neuen Tab „Aufnahme & Editor“, damit der Tab „Allgemein“ übersichtlicher ist."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Les réglages comportent un nouvel onglet Capture et édition, pour un onglet Général plus lisible."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "設定に「撮影と編集」タブを追加し、「一般」タブを見やすくしました。"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В настройках появилась новая вкладка «Съёмка и правка», чтобы вкладка «Основные» стала нагляднее."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置中新增“截屏与编辑”标签页，让“通用”标签页更清爽。"
           }
         }
       }
